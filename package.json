@@ -12,12 +12,16 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@types/three": "^0.188.0",
     "ajv": "^8.20.0",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.8",
-    "tailwindcss": "^4.3.5"
+    "remark-gfm": "^4.0.1",
+    "tailwindcss": "^4.3.5",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

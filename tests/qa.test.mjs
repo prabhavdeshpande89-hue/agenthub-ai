@@ -265,3 +265,33 @@ test('QA-13: built dist/ serves static JSON, runtime, and bridge with correct he
     await once(server, 'exit').catch(() => {})
   }
 })
+
+test('QA-14: Agent Atlas seed catalog metadata uses authoritative frontMan "atlas_guide"', async () => {
+  const catalog = JSON.parse(await readFile(path.join(PUBLIC_DIR, 'seed-catalog.json'), 'utf8'))
+  const atlas = catalog.agents.find((a) => a.id === 'seed-agent-atlas')
+  assert.ok(atlas, 'seed-agent-atlas must exist')
+  assert.equal(atlas.networkName, 'agent_atlas')
+  assert.equal(atlas.frontMan, 'atlas_guide')
+  assert.equal(atlas.networkUrl, 'https://agent-atlas-phi.vercel.app/agent_atlas')
+})
+
+test('QA-15: normalizeNetworkUrl deduplicates URL variants without merging distinct networks', async () => {
+  const { normalizeNetworkUrl } = await import('../src/services/discoveryService.ts')
+  assert.equal(
+    normalizeNetworkUrl(' https://agenthub-ai.vercel.app/agenthub///?ref=1#top '),
+    'https://agenthub-ai.vercel.app/agenthub',
+  )
+  assert.equal(
+    normalizeNetworkUrl('https://agenthub-ai.vercel.app:443/agenthub/'),
+    'https://agenthub-ai.vercel.app/agenthub',
+  )
+  assert.equal(
+    normalizeNetworkUrl('http://localhost:80/agenthub'),
+    'http://localhost/agenthub',
+  )
+  // Distinct origins sharing the same networkName must NOT collide.
+  assert.notEqual(
+    normalizeNetworkUrl('http://localhost:5173/agenthub'),
+    normalizeNetworkUrl('https://agenthub-ai.vercel.app/agenthub'),
+  )
+})

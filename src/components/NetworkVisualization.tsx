@@ -112,7 +112,7 @@ export function NetworkVisualization({ compact = false }: NetworkVisualizationPr
           </span>
         </div>
 
-        <div className="bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:20px_20px] p-3">
+        <div className="topology-grid p-3">
           <svg
             viewBox="0 0 520 330"
             className="h-auto w-full select-none"
@@ -130,7 +130,7 @@ export function NetworkVisualization({ compact = false }: NetworkVisualizationPr
                     y1={from.y}
                     x2={to.x}
                     y2={to.y}
-                    stroke={active ? '#7c3aed' : '#cbd5e1'}
+                    stroke={active ? 'var(--viz-edge-active)' : 'var(--viz-edge)'}
                     strokeWidth={active ? 2.2 : 1.5}
                     strokeDasharray={edge.protocol === 'Peer URL' ? '5 4' : undefined}
                     className="transition-all duration-200"
@@ -144,23 +144,23 @@ export function NetworkVisualization({ compact = false }: NetworkVisualizationPr
               const fill =
                 node.tone === 'blue'
                   ? isSelected
-                    ? '#2563eb'
-                    : '#eff6ff'
+                    ? 'var(--accent-primary)'
+                    : 'var(--viz-node-blue-bg)'
                   : node.tone === 'violet'
                     ? isSelected
-                      ? '#7c3aed'
-                      : '#f5f3ff'
+                      ? 'var(--accent-secondary)'
+                      : 'var(--viz-node-violet-bg)'
                     : isSelected
-                      ? '#0f172a'
-                      : '#f8fafc'
+                      ? 'var(--viz-node-slate-selected)'
+                      : 'var(--viz-node-slate-bg)'
               const stroke =
                 node.tone === 'blue'
-                  ? '#2563eb'
+                  ? 'var(--viz-node-blue-stroke)'
                   : node.tone === 'violet'
-                    ? '#7c3aed'
-                    : '#64748b'
-              const textColor = isSelected ? '#ffffff' : '#0f172a'
-              const subColor = isSelected ? '#e2e8f0' : '#64748b'
+                    ? 'var(--viz-node-violet-stroke)'
+                    : 'var(--viz-node-slate-stroke)'
+              const textColor = isSelected ? 'var(--viz-node-text-selected)' : 'var(--viz-node-text)'
+              const subColor = isSelected ? 'var(--viz-node-sub-selected)' : 'var(--viz-node-sub)'
 
               return (
                 <g

@@ -8,7 +8,42 @@
       name="description"
       content="AgentHub AI — An open-source, browser-based agent discovery, validation, and collaboration platform aligned with the Open Agentic Web MVP Profile 0.3 specification."
     />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b1120" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AgentHub AI" />
+    <meta property="og:title" content="AgentHub AI — Open Agent Discovery &amp; Collaboration Network" />
+    <meta
+      property="og:description"
+      content="Discover, validate, and orchestrate Open Agentic Web networks in your browser with the official runtime, zero-key tools, and optional BYOK models."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="AgentHub AI — Open Agent Discovery &amp; Collaboration Network" />
+    <meta
+      name="twitter:description"
+      content="Browser-based Open Agentic Web MVP Profile 0.3 discovery, validation, and multi-agent collaboration."
+    />
     <title>AgentHub AI — Open Agent Discovery &amp; Collaboration Network</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('agenthub.theme.v1');
+          if (mode !== 'light' && mode !== 'dark' && mode !== 'system') mode = 'light';
+          var isDark =
+            mode === 'dark' ||
+            (mode === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          root.classList.toggle('dark', isDark);
+          root.dataset.theme = isDark ? 'dark' : 'light';
+          root.style.colorScheme = isDark ? 'dark' : 'light';
+        } catch (e) {
+          document.documentElement.classList.remove('dark');
+        }
+      })();
+    </script>
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900">
     <div id="root"></div>

@@ -27,6 +27,30 @@ function isLoopbackHost(hostname: string): boolean {
 }
 
 /**
+ * Canonicalizes a network URL for duplicate detection without collapsing
+ * distinct origins or distinct network paths that share a networkName.
+ */
+export function normalizeNetworkUrl(raw: string): string {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return ''
+  try {
+    const u = new URL(trimmed)
+    const protocol = u.protocol.toLowerCase()
+    const hostname = u.hostname.toLowerCase()
+    const port =
+      (protocol === 'https:' && u.port === '443') ||
+      (protocol === 'http:' && u.port === '80')
+        ? ''
+        : u.port
+    const host = port ? `${hostname}:${port}` : hostname
+    const pathname = u.pathname.replace(/\/+$/, '').toLowerCase()
+    return `${protocol}//${host}${pathname}`
+  } catch {
+    return trimmed.replace(/[#?].*$/, '').replace(/\/+$/, '').toLowerCase()
+  }
+}
+
+/**
  * Resolves a site folder or network URL per Open Agentic Web MVP Spec §3.2:
  * https://peer.example/agents/transit -> base https://peer.example/agents, name "transit".
  */

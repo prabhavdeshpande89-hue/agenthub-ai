@@ -30,6 +30,26 @@ function getHostBridge() {
   return typeof window !== "undefined" ? window.__agenthubBridge || null : null;
 }
 
+function normalizeNetworkUrl(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  try {
+    const u = new URL(trimmed);
+    const protocol = u.protocol.toLowerCase();
+    const hostname = u.hostname.toLowerCase();
+    const port =
+      (protocol === "https:" && u.port === "443") ||
+      (protocol === "http:" && u.port === "80")
+        ? ""
+        : u.port;
+    const host = port ? `${hostname}:${port}` : hostname;
+    const pathname = u.pathname.replace(/\/+$/, "").toLowerCase();
+    return `${protocol}//${host}${pathname}`;
+  } catch {
+    return trimmed.replace(/[#?].*$/, "").replace(/\/+$/, "").toLowerCase();
+  }
+}
+
 function isLoopbackHost(hostname) {
   return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(String(hostname || "").toLowerCase());
 }
@@ -687,8 +707,8 @@ export function registerActions(actions) {
       try {
         const current = safeJsonParse(localStorage.getItem(REGISTRY_KEY), []);
         const list = Array.isArray(current) ? current : [];
-        const norm = record.networkUrl.replace(/\/$/, "").toLowerCase();
-        if (list.some((item) => String(item.networkUrl || "").replace(/\/$/, "").toLowerCase() === norm)) {
+        const norm = normalizeNetworkUrl(record.networkUrl);
+        if (list.some((item) => normalizeNetworkUrl(item.networkUrl) === norm)) {
           return { ok: false, reason: "This agent network URL is already registered." };
         }
         localStorage.setItem(REGISTRY_KEY, JSON.stringify([record, ...list]));

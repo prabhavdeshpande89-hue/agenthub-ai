@@ -13,6 +13,7 @@ import type { RuntimeActionConfirmItem, RuntimeConsentInfo } from '../types/runt
 import { ActionConfirmModal } from '../components/ActionConfirmModal'
 import { ConsentModal } from '../components/ConsentModal'
 import { DEFAULT_RUNTIME_CONFIG, SAMPLE_DEMO_LOGS, SEED_REGISTERED_AGENTS } from '../data/seedData'
+import { normalizeNetworkUrl } from '../services/discoveryService'
 import { llmConfigStore, isByokReady } from '../services/llmConfigStore'
 import { storageService } from '../services/storageService'
 import { officialRuntimeService } from '../services/runtimeService'
@@ -121,9 +122,9 @@ export function AgentHubProvider({ children }: { children: ReactNode }) {
 
   const registerAgent = useCallback(
     (agent: RegisteredAgent) => {
-      const normalized = agent.networkUrl.replace(/\/$/, '').toLowerCase()
+      const normalized = normalizeNetworkUrl(agent.networkUrl)
       const exists = agentsRef.current.some(
-        (item) => item.networkUrl.replace(/\/$/, '').toLowerCase() === normalized,
+        (item) => normalizeNetworkUrl(item.networkUrl) === normalized,
       )
       if (exists) {
         return { added: false, reason: 'This agent network URL is already registered.' }

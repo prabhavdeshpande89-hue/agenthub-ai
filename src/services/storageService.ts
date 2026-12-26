@@ -31,12 +31,31 @@ function safeParse<T>(raw: string | null, fallback: T): T {
   }
 }
 
+function syncSeedCatalogMetadata(entries: RegisteredAgent[]): RegisteredAgent[] {
+  const seedById = new Map(SEED_REGISTERED_AGENTS.map((item) => [item.id, item]))
+  let changed = false
+  const next = entries.map((item) => {
+    if (!item.isDemoData) return item
+    const canonical = seedById.get(item.id)
+    if (!canonical) return item
+    if (item.id === 'seed-agent-atlas' && item.frontMan === 'agent_atlas' && canonical.frontMan === 'atlas_guide') {
+      changed = true
+      return { ...item, frontMan: canonical.frontMan }
+    }
+    return item
+  })
+  if (changed && typeof window !== 'undefined') {
+    window.localStorage.setItem(KEYS.registry, JSON.stringify(next))
+  }
+  return next
+}
+
 export const storageService = {
   loadRegistry(): RegisteredAgent[] {
     if (typeof window === 'undefined') return SEED_REGISTERED_AGENTS
     const saved = safeParse<RegisteredAgent[] | null>(window.localStorage.getItem(KEYS.registry), null)
     if (!Array.isArray(saved) || saved.length === 0) return SEED_REGISTERED_AGENTS
-    return saved
+    return syncSeedCatalogMetadata(saved)
   },
 
   saveRegistry(entries: RegisteredAgent[]): void {

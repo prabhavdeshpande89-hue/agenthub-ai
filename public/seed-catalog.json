@@ -7,7 +7,7 @@
       "id": "seed-agent-atlas",
       "name": "Agent Atlas",
       "networkName": "agent_atlas",
-      "frontMan": "agent_atlas",
+      "frontMan": "atlas_guide",
       "networkUrl": "https://agent-atlas-phi.vercel.app/agent_atlas",
       "manifestUrl": "https://agent-atlas-phi.vercel.app/agent-manifest.json",
       "siteUrl": "https://agent-atlas-phi.vercel.app/",
