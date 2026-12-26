@@ -67,6 +67,8 @@ interface AppSidebarProps {
   mobileOpen: boolean
   onCloseMobile: () => void
   runtimeStatus: 'official-runtime' | string
+  runtimeCompileState?: 'idle' | 'booting' | 'ready' | 'error'
+  runtimeCompileError?: string | null
   connectedPeersCount: number
   byokReady: boolean
 }
@@ -76,12 +78,31 @@ export function AppSidebar({
   mobileOpen,
   onCloseMobile,
   runtimeStatus,
+  runtimeCompileState = 'idle',
+  runtimeCompileError = null,
   connectedPeersCount,
   byokReady,
 }: AppSidebarProps) {
   const [tooltip, setTooltip] = useState<TooltipState | null>(null)
   const location = useLocation()
   const runtimeMounted = runtimeStatus === 'official-runtime'
+  const isError = !runtimeMounted || runtimeCompileState === 'error'
+  const isBooting = runtimeMounted && runtimeCompileState === 'booting'
+  const isCompiled = runtimeMounted && runtimeCompileState === 'ready'
+  const sidebarRuntimeLabel = isError
+    ? 'Runtime error'
+    : isBooting
+      ? 'Compiling…'
+      : isCompiled
+        ? 'Runtime ready'
+        : 'Official runtime'
+  const sidebarRuntimeDot = isError
+    ? 'bg-rose-500'
+    : isBooting
+      ? 'animate-pulse bg-amber-500'
+      : isCompiled
+        ? 'bg-emerald-500'
+        : 'bg-slate-400'
 
   useEffect(() => {
     if (!mobileOpen) return
@@ -209,14 +230,14 @@ export function AppSidebar({
             onMouseEnter={(e) =>
               showTooltip(
                 e.currentTarget,
-                `MVP Profile 0.3 · ${runtimeMounted ? 'Runtime ready' : 'Runtime unavailable'} · ${connectedPeersCount} peer${connectedPeersCount === 1 ? '' : 's'}`,
+                `MVP Profile 0.3 · ${sidebarRuntimeLabel}${isError && runtimeCompileError ? ` (${runtimeCompileError})` : ''} · ${connectedPeersCount} peer${connectedPeersCount === 1 ? '' : 's'}`,
               )
             }
             onMouseLeave={hideTooltip}
             onFocus={(e) =>
               showTooltip(
                 e.currentTarget,
-                `MVP Profile 0.3 · ${runtimeMounted ? 'Runtime ready' : 'Runtime unavailable'}`,
+                `MVP Profile 0.3 · ${sidebarRuntimeLabel}`,
               )
             }
             onBlur={hideTooltip}
@@ -224,8 +245,8 @@ export function AppSidebar({
             className="flex h-10 w-full items-center justify-center rounded-lg border border-slate-200 bg-slate-50 transition hover:bg-slate-100 dark:border-[#334155] dark:bg-[#1E293B] dark:hover:bg-[#263348]"
           >
             <span
-              className={`h-2.5 w-2.5 rounded-full ${
-                runtimeMounted ? 'bg-emerald-500 ring-4 ring-emerald-500/20' : 'bg-amber-500 ring-4 ring-amber-500/20'
+              className={`h-2.5 w-2.5 rounded-full ${sidebarRuntimeDot} ${
+                isError ? 'ring-4 ring-rose-500/20' : isCompiled ? 'ring-4 ring-emerald-500/20' : 'ring-4 ring-slate-400/20'
               }`}
             />
           </Link>
@@ -244,13 +265,12 @@ export function AppSidebar({
             </p>
             <div className="mt-2 space-y-1 border-t border-slate-200/80 pt-2 text-[11px] dark:border-[#334155]">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-[#94A3B8]">
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      runtimeMounted ? 'bg-emerald-500' : 'bg-amber-500'
-                    }`}
-                  />
-                  {runtimeMounted ? 'Official runtime' : 'Runtime pending'}
+                <span
+                  title={isError && runtimeCompileError ? runtimeCompileError : undefined}
+                  className="inline-flex items-center gap-1.5 text-slate-600 dark:text-[#94A3B8]"
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${sidebarRuntimeDot}`} />
+                  {sidebarRuntimeLabel}
                 </span>
                 <span className="font-mono text-[10px] text-slate-500 dark:text-[#94A3B8]">
                   {connectedPeersCount} peer{connectedPeersCount === 1 ? '' : 's'}

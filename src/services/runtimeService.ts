@@ -1,4 +1,5 @@
 import { getLlmConfigSignature, isByokReady } from './llmConfigStore'
+import { diagnoseLocalRuntimeFailure } from './runtimeDiagnostics'
 import { buildSessionKey } from './sessionController'
 import type { ManagedSessionLike } from './sessionController'
 import type {
@@ -17,6 +18,8 @@ import type {
 } from '../types/runtime'
 
 export type RuntimeIntegrationStatus = 'idle' | 'loading' | 'ready' | 'error'
+export type RuntimeCompileState = 'idle' | 'booting' | 'ready' | 'error'
+export { diagnoseLocalRuntimeFailure }
 
 export interface RuntimeExecutionResult {
   ok: boolean
@@ -55,7 +58,14 @@ export function redactPotentialSecrets(value: string, activeKey?: string): strin
 export async function loadOfficialRuntime(): Promise<OfficialRuntimeModule> {
   if (cachedRuntimeModule) return cachedRuntimeModule
   const runtimeUrl = new URL('/runtime/index.js', window.location.origin).href
-  const mod = (await import(/* @vite-ignore */ runtimeUrl)) as OfficialRuntimeModule
+  let mod: OfficialRuntimeModule
+  try {
+    mod = (await import(/* @vite-ignore */ runtimeUrl)) as OfficialRuntimeModule
+  } catch (err) {
+    const baseMsg = err instanceof Error ? err.message : String(err)
+    const diagnosed = await diagnoseLocalRuntimeFailure(window.location.origin, baseMsg)
+    throw new Error(`Failed to import ${runtimeUrl}: ${diagnosed}`)
+  }
   if (!mod || typeof mod.Engine !== 'function' || typeof mod.TraceBus !== 'function') {
     throw new Error('Official runtime at /runtime/index.js did not export Engine and TraceBus.')
   }
@@ -162,7 +172,17 @@ export async function createRuntimeSession(params: {
   } catch (err) {
     disposed = true
     trace.removeEventListener('event', traceListener)
-    throw err
+    const rawMsg = redactPotentialSecrets(
+      err instanceof Error ? err.message : String(err),
+      llmSettings.apiKey,
+    )
+    if (!isExternalPeer) {
+      const diagnosed = await diagnoseLocalRuntimeFailure(originBase, rawMsg)
+      throw new Error(diagnosed)
+    }
+    throw new Error(
+      `${rawMsg} (target: ${originBase}/agent-manifest.json — verify HTTPS, CORS Access-Control-Allow-Origin: *, and peer availability)`,
+    )
   }
 
   const scope = { base: engine.top!.base, network: loaded.network.name }

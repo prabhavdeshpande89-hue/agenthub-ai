@@ -15,6 +15,8 @@ interface AppHeaderProps {
   onToggleCollapse: () => void
   onOpenMobile: () => void
   runtimeStatus: 'official-runtime' | string
+  runtimeCompileState?: 'idle' | 'booting' | 'ready' | 'error'
+  runtimeCompileError?: string | null
   byokReady: boolean
   providerId: string
   isPlaygroundRoute: boolean
@@ -27,11 +29,30 @@ export function AppHeader({
   onToggleCollapse,
   onOpenMobile,
   runtimeStatus,
+  runtimeCompileState = 'idle',
+  runtimeCompileError = null,
   byokReady,
   providerId,
   isPlaygroundRoute,
 }: AppHeaderProps) {
   const runtimeMounted = runtimeStatus === 'official-runtime'
+  const isError = !runtimeMounted || runtimeCompileState === 'error'
+  const isBooting = runtimeMounted && runtimeCompileState === 'booting'
+  const isCompiled = runtimeMounted && runtimeCompileState === 'ready'
+  const statusLabel = isError
+    ? 'Runtime error'
+    : isBooting
+      ? 'Compiling…'
+      : isCompiled
+        ? 'Runtime ready'
+        : 'Runtime idle'
+  const statusTitle = isError
+    ? runtimeCompileError || 'Runtime compilation failed — open Playground for details'
+    : isBooting
+      ? 'Compiling agent network in official browser runtime'
+      : isCompiled
+        ? 'Official browser runtime compiled and ready'
+        : 'Official browser runtime available (open Playground to compile)'
 
   return (
     <header className="sticky top-0 z-20 flex h-15 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur-md sm:px-6 dark:border-[#334155] dark:bg-[#0F172A]/90">
@@ -83,19 +104,29 @@ export function AppHeader({
       <div className="flex shrink-0 items-center gap-2">
         <Link
           to="/playground"
-          title={runtimeMounted ? 'Official browser runtime mounted' : 'Runtime pending'}
+          title={statusTitle}
           className={`hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset transition lg:inline-flex ${
-            runtimeMounted
-              ? 'bg-emerald-50 text-emerald-700 ring-emerald-200/80 hover:bg-emerald-100/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30'
-              : 'bg-amber-50 text-amber-700 ring-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30'
+            isError
+              ? 'bg-rose-50 text-rose-700 ring-rose-200/80 hover:bg-rose-100/80 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/30'
+              : isBooting
+                ? 'bg-amber-50 text-amber-700 ring-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30'
+                : isCompiled
+                  ? 'bg-emerald-50 text-emerald-700 ring-emerald-200/80 hover:bg-emerald-100/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30'
+                  : 'bg-slate-100 text-slate-600 ring-slate-200 hover:bg-slate-200/80 dark:bg-[#1E293B] dark:text-[#94A3B8] dark:ring-[#334155]'
           }`}
         >
           <span
             className={`h-1.5 w-1.5 rounded-full ${
-              runtimeMounted ? 'bg-emerald-500' : 'bg-amber-500'
+              isError
+                ? 'bg-rose-500'
+                : isBooting
+                  ? 'animate-pulse bg-amber-500'
+                  : isCompiled
+                    ? 'bg-emerald-500'
+                    : 'bg-slate-400'
             }`}
           />
-          {runtimeMounted ? 'Runtime ready' : 'Runtime pending'}
+          {statusLabel}
         </Link>
 
         <Link

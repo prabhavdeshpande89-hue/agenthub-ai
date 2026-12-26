@@ -295,3 +295,31 @@ test('QA-15: normalizeNetworkUrl deduplicates URL variants without merging disti
     normalizeNetworkUrl('https://agenthub-ai.vercel.app/agenthub'),
   )
 })
+
+test('QA-16: diagnoseLocalRuntimeFailure pinpoints SPA HTML fallback, HTTP errors, and SSO cookie stripping', async () => {
+  const { diagnoseLocalRuntimeFailure } = await import('../src/services/runtimeDiagnostics.ts')
+  // 1) SPA fallback returning text/html for /agent-manifest.json
+  const htmlDiag = await diagnoseLocalRuntimeFailure('https://example.vercel.app', 'Unexpected token <', async (url) => {
+    const u = String(url)
+    if (u.endsWith('/runtime/index.js')) {
+      return new Response('export {}', { status: 200, headers: { 'content-type': 'application/javascript' } })
+    }
+    if (u.endsWith('/agent-manifest.json')) {
+      return new Response('<!doctype html>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
+    }
+    return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+  })
+  assert.match(htmlDiag, /\/agent-manifest\.json/)
+  assert.match(htmlDiag, /text\/html/i)
+
+  // 2) Vercel Deployment Protection: omit fails, same-origin succeeds
+  const ssoDiag = await diagnoseLocalRuntimeFailure('https://preview.vercel.app', 'Failed to fetch', async (url, init) => {
+    const u = String(url)
+    if (u.endsWith('/runtime/index.js') && init?.credentials === 'omit') {
+      throw new TypeError('Failed to fetch')
+    }
+    return new Response('export {}', { status: 200, headers: { 'content-type': 'application/javascript' } })
+  })
+  assert.match(ssoDiag, /\/runtime\/index\.js/)
+  assert.match(ssoDiag, /Vercel Deployment Protection/i)
+})

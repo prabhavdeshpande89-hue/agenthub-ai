@@ -37,6 +37,18 @@
       ]
     },
     {
+      "source": "/seed-catalog.json",
+      "headers": [
+        { "key": "Access-Control-Allow-Origin", "value": "*" }
+      ]
+    },
+    {
+      "source": "/site-actions.js",
+      "headers": [
+        { "key": "Access-Control-Allow-Origin", "value": "*" }
+      ]
+    },
+    {
       "source": "/runtime/sandbox-worker.js",
       "headers": [
         {

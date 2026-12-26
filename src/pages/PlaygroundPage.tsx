@@ -90,6 +90,7 @@ export function PlaygroundPage() {
     byokReady,
     runtimeConfig,
     runtimeService,
+    setRuntimeCompileStatus,
     requestPeerConsent,
     requestActionConfirmation,
     recordConfirmedPeer,
@@ -412,6 +413,7 @@ export function PlaygroundPage() {
       setStreamingText('')
       setSessionError(null)
       setSessionState('booting')
+      setRuntimeCompileStatus('booting', null)
       setExecState('idle')
 
       const isExternal = nextTargetId !== HUB_TARGET_ID
@@ -422,8 +424,10 @@ export function PlaygroundPage() {
         const peer = agents.find((a) => a.id === nextTargetId)
         if (!peer) {
           if (managerRef.current.isCurrent(mySeq)) {
+            const msg = 'Selected peer was not found in the registry.'
             setSessionState('error')
-            setSessionError('Selected peer was not found in the registry.')
+            setRuntimeCompileStatus('error', msg)
+            setSessionError(msg)
           }
           return null
         }
@@ -432,8 +436,10 @@ export function PlaygroundPage() {
           originBase = deriveOriginBase(peer.manifestUrl || peer.networkUrl)
         } catch (err) {
           if (managerRef.current.isCurrent(mySeq)) {
+            const msg = err instanceof Error ? err.message : 'Invalid peer URL.'
             setSessionState('error')
-            setSessionError(err instanceof Error ? err.message : 'Invalid peer URL.')
+            setRuntimeCompileStatus('error', msg)
+            setSessionError(msg)
           }
           return null
         }
@@ -448,6 +454,7 @@ export function PlaygroundPage() {
         if (!managerRef.current.isCurrent(mySeq)) return null
         if (decision === 'decline') {
           setSessionState('idle')
+          setRuntimeCompileStatus('idle', null)
           setSessionError(`Consent declined. No request was sent to ${originBase}.`)
           return null
         }
@@ -490,6 +497,7 @@ export function PlaygroundPage() {
           hasByokKey: session.hasByokKey,
         })
         setSessionState('ready')
+        setRuntimeCompileStatus('ready', null)
 
         if (isExternal) {
           recordConfirmedPeer(new URL(originBase).origin)
@@ -511,6 +519,7 @@ export function PlaygroundPage() {
           effectiveSettings.apiKey,
         )
         setSessionState('error')
+        setRuntimeCompileStatus('error', msg)
         setSessionError(msg)
         addLog({
           agentName: peerLabel,
@@ -531,6 +540,7 @@ export function PlaygroundPage() {
       recordTraceForTarget,
       runtimeConfig,
       runtimeService,
+      setRuntimeCompileStatus,
       wrappedActionConfirm,
       wrappedPeerConsent,
     ],
@@ -569,6 +579,7 @@ export function PlaygroundPage() {
     setExecState('idle')
     setLastToolResult(null)
     setSessionState(nextId === HUB_TARGET_ID ? 'booting' : 'idle')
+    setRuntimeCompileStatus(nextId === HUB_TARGET_ID ? 'booting' : 'idle', null)
     setTargetId(nextId)
   }
 
@@ -1338,14 +1349,26 @@ export function PlaygroundPage() {
                   <p className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
                     {sessionState === 'booting'
                       ? 'Disposing previous runtime and compiling selected network…'
-                      : selectedPeer
-                        ? 'Click "Connect Peer" to approve loading this external network.'
-                        : 'Preparing local AgentHub AI runtime…'}
+                      : sessionState === 'error'
+                        ? 'Compilation failed — see error details below.'
+                        : selectedPeer
+                          ? 'Click "Connect Peer" to approve loading this external network.'
+                          : 'Preparing local AgentHub AI runtime…'}
                   </p>
                 )}
               </div>
 
               <div className="flex items-center gap-2">
+                {!selectedPeer && sessionState === 'error' && (
+                  <button
+                    type="button"
+                    onClick={() => void bootSession(HUB_TARGET_ID, llmConfigStore.getSnapshot())}
+                    className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-700"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Retry Compile
+                  </button>
+                )}
                 {selectedPeer && !isActiveSessionReady && sessionState !== 'booting' && (
                   <button
                     type="button"

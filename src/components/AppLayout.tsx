@@ -35,7 +35,14 @@ export function AppLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(getInitialCollapsed)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const location = useLocation()
-  const { llmSettings, byokReady, runtimeService, stats } = useAgentHub()
+  const {
+    llmSettings,
+    byokReady,
+    runtimeService,
+    runtimeCompileState,
+    runtimeCompileError,
+    stats,
+  } = useAgentHub()
 
   const meta = PAGE_META[location.pathname] ?? {
     title: 'AgentHub AI',
@@ -84,6 +91,8 @@ export function AppLayout() {
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         runtimeStatus={runtimeService.status}
+        runtimeCompileState={runtimeCompileState}
+        runtimeCompileError={runtimeCompileError}
         connectedPeersCount={stats.connectedNetworks}
         byokReady={byokReady}
       />
@@ -96,6 +105,8 @@ export function AppLayout() {
           onToggleCollapse={handleToggleCollapse}
           onOpenMobile={() => setMobileMenuOpen(true)}
           runtimeStatus={runtimeService.status}
+          runtimeCompileState={runtimeCompileState}
+          runtimeCompileError={runtimeCompileError}
           byokReady={byokReady}
           providerId={llmSettings.providerId}
           isPlaygroundRoute={isPlaygroundRoute}

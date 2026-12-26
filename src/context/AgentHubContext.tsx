@@ -17,7 +17,7 @@ import { normalizeNetworkUrl } from '../services/discoveryService'
 import { llmConfigStore, isByokReady } from '../services/llmConfigStore'
 import { storageService } from '../services/storageService'
 import { officialRuntimeService } from '../services/runtimeService'
-import type { AgentRuntimeService } from '../services/runtimeService'
+import type { AgentRuntimeService, RuntimeCompileState } from '../services/runtimeService'
 
 interface AddLogInput {
   agentName: string
@@ -46,6 +46,9 @@ interface AgentHubContextValue {
   byokReady: boolean
   runtimeConfig: RuntimeConfig
   runtimeService: AgentRuntimeService
+  runtimeCompileState: RuntimeCompileState
+  runtimeCompileError: string | null
+  setRuntimeCompileStatus: (state: RuntimeCompileState, error?: string | null) => void
   confirmedPeers: string[]
   stats: {
     totalAgents: number
@@ -82,7 +85,14 @@ export function AgentHubProvider({ children }: { children: ReactNode }) {
     llmConfigStore.getSnapshot,
   )
   const [runtimeConfig, setRuntimeConfig] = useState<RuntimeConfig>(() => storageService.loadRuntimeConfig())
+  const [runtimeCompileState, setRuntimeCompileState] = useState<RuntimeCompileState>('idle')
+  const [runtimeCompileError, setRuntimeCompileError] = useState<string | null>(null)
   const [confirmedPeers, setConfirmedPeers] = useState<string[]>([])
+
+  const setRuntimeCompileStatus = useCallback((state: RuntimeCompileState, error?: string | null) => {
+    setRuntimeCompileState(state)
+    setRuntimeCompileError(error ?? null)
+  }, [])
 
   const [pendingConsent, setPendingConsent] = useState<{
     info: RuntimeConsentInfo
@@ -319,6 +329,9 @@ export function AgentHubProvider({ children }: { children: ReactNode }) {
     byokReady,
     runtimeConfig,
     runtimeService: officialRuntimeService,
+    runtimeCompileState,
+    runtimeCompileError,
+    setRuntimeCompileStatus,
     confirmedPeers,
     stats,
     registerAgent,
