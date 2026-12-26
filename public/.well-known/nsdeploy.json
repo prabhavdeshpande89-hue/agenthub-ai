@@ -1,0 +1,19 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "agenthub",
+      "front_man": "task_coordinator",
+      "aliases": [
+        "agenthub",
+        "task_coordinator",
+        "agenthub_ai"
+      ],
+      "url": "agenthub"
+    }
+  ],
+  "imports": [],
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "brand": "AgentHub AI",
+  "networks": [
+    {
+      "name": "agenthub",
+      "front_man": "task_coordinator",
+      "hocon": "./agenthub.network.json",
+      "description": "Discover public Open Agentic Web networks, validate manifests and network JSON against MVP Profile 0.3, and register networks with confirmation.",
+      "tags": [
+        "agentified-website",
+        "directory",
+        "validator"
+      ],
+      "sample_queries": [
+        "Search the registry for agents that support MCP or spec auditing.",
+        "Give me a summary of AgentHub AI's catalog and execution stats.",
+        "Discover the agent network at https://agent-atlas-phi.vercel.app/agent_atlas",
+        "Validate a manifest JSON and explain which checks need the official CLI."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Default closed policy: local 3-agent network and website actions only. External peer inspection in the Playground is explicitly user-initiated with consent."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "agenthub",
+    "front_man": "task_coordinator",
+    "available": false,
+    "reason": "This is a static browser-hosted bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#2563eb"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "agenthub",
+        "front_man": "task_coordinator",
+        "aliases": [
+          "agenthub",
+          "task_coordinator",
+          "agenthub_ai"
+        ],
+        "url": "agenthub"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_hub_state",
+      "search_registry",
+      "discover_network",
+      "get_network_details",
+      "validate_spec",
+      "get_execution_summary",
+      "register_agent"
+    ]
+  }
+}

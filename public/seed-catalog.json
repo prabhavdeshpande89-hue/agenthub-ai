@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "note": "Public curated seed catalog for AgentHub AI read-only bridge queries. Entries are unverified until checked live via HTTPS/CORS and conformance tooling.",
+  "source": "agentic-web/docs/agentic_websites.md",
+  "agents": [
+    {
+      "id": "seed-agent-atlas",
+      "name": "Agent Atlas",
+      "networkName": "agent_atlas",
+      "frontMan": "agent_atlas",
+      "networkUrl": "https://agent-atlas-phi.vercel.app/agent_atlas",
+      "manifestUrl": "https://agent-atlas-phi.vercel.app/agent-manifest.json",
+      "siteUrl": "https://agent-atlas-phi.vercel.app/",
+      "description": "Directory and trust checker for the open agentic web that checks spec conformance, contacted origins, and peer callability.",
+      "capabilities": ["Directory Discovery", "Spec Auditing", "MCP Server"],
+      "tags": ["directory", "validator", "mcp"],
+      "peerMode": "unspecified",
+      "sharesBridge": true,
+      "isDemoData": true
+    },
+    {
+      "id": "seed-trustdesk",
+      "name": "TrustDesk",
+      "networkName": "trustdesk",
+      "frontMan": "trustdesk_assistant",
+      "networkUrl": "https://ghea12.github.io/trustdesk/trustdesk",
+      "manifestUrl": "https://ghea12.github.io/trustdesk/agent-manifest.json",
+      "siteUrl": "https://ghea12.github.io/trustdesk/",
+      "description": "Verification desk that fetches public artifacts, runs deterministic checks, and issues hash-chained verification receipts in-tab.",
+      "capabilities": ["Manifest Checks", "Read-Only Bridge", "Peer Linking"],
+      "tags": ["security", "validator", "bridge"],
+      "peerMode": "closed",
+      "sharesBridge": true,
+      "isDemoData": true
+    },
+    {
+      "id": "seed-runglab",
+      "name": "RungLab Trust Peer",
+      "networkName": "runglab_trust_peer",
+      "frontMan": "runglab_assistant",
+      "networkUrl": "https://agentic.runglab.dev/runglab_trust_peer",
+      "manifestUrl": "https://agentic.runglab.dev/agent-manifest.json",
+      "siteUrl": "https://agentic.runglab.dev/",
+      "description": "Audits MCP configs and tools/list schemas against deterministic security rules and verifies MVP 0.3 manifests and CORS/CSP headers.",
+      "capabilities": ["MCP Auditing", "Schema Verification", "Read-Only Bridge"],
+      "tags": ["security", "mcp", "validator"],
+      "peerMode": "closed",
+      "sharesBridge": true,
+      "isDemoData": true
+    },
+    {
+      "id": "seed-pinned",
+      "name": "Pinned",
+      "networkName": "pinned_index",
+      "frontMan": "pinned_assistant",
+      "networkUrl": "https://kaushik-srinivasan.github.io/pinned/pinned_index",
+      "manifestUrl": "https://kaushik-srinivasan.github.io/pinned/agent-manifest.json",
+      "siteUrl": "https://kaushik-srinivasan.github.io/pinned/",
+      "description": "Lock file and drift index for agent networks: fingerprints published manifests and flags when peer definitions change.",
+      "capabilities": ["Fingerprinting", "Drift Detection", "Read-Only Bridge"],
+      "tags": ["directory", "security", "integrity"],
+      "peerMode": "closed",
+      "sharesBridge": true,
+      "isDemoData": true
+    },
+    {
+      "id": "seed-deadline-desk",
+      "name": "Deadline Desk",
+      "networkName": "deadline_desk",
+      "frontMan": "deadline_assistant",
+      "networkUrl": "https://deadline-desk-agent.vercel.app/deadline_desk",
+      "manifestUrl": "https://deadline-desk-agent.vercel.app/agent-manifest.json",
+      "siteUrl": "https://deadline-desk-agent.pages.dev/",
+      "description": "Open board of hackathons and prize contests with read-only filtering, shortlisting, and deadline planning shared via bridge and MCP.",
+      "capabilities": ["Read-Only Bridge", "MCP Server", "Planning"],
+      "tags": ["productivity", "mcp", "bridge"],
+      "peerMode": "closed",
+      "sharesBridge": true,
+      "isDemoData": true
+    }
+  ]
+}
