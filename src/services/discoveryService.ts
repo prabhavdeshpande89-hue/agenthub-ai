@@ -41,6 +41,9 @@ export function parseTargetUrl(input: string): {
   if (!['http:', 'https:'].includes(parsed.protocol)) {
     throw new Error('URL must start with https:// (or http:// for local loopback testing).')
   }
+  if (parsed.username || parsed.password) {
+    throw new Error('URLs containing embedded credentials are not permitted.')
+  }
 
   const pathname = parsed.pathname
   if (pathname.endsWith('/agent-manifest.json')) {
@@ -201,7 +204,26 @@ export async function discoverAgentSite(inputUrl: string): Promise<DiscoveryFetc
       }
     }
 
-    const resolvedNetworkUrl = new URL(selectedEntry.hocon, `${baseUrl}/`).href
+    let resolvedNetworkUrl: string
+    try {
+      const candidate = new URL(selectedEntry.hocon, `${baseUrl}/`)
+      if (!['http:', 'https:'].includes(candidate.protocol) || candidate.username || candidate.password) {
+        throw new Error('Invalid network file URL scheme or credentials.')
+      }
+      resolvedNetworkUrl = candidate.href
+    } catch (err) {
+      return {
+        ok: false,
+        networkUrl: `${baseUrl}/${selectedEntry.name}`,
+        manifestUrl,
+        baseUrl,
+        requestedNetworkName: selectedEntry.name,
+        manifest,
+        rawManifestText,
+        error: `Manifest hocon reference is invalid: ${err instanceof Error ? err.message : 'Bad URL'}.`,
+        durationMs: Math.round(performance.now() - started),
+      }
+    }
     const canonicalNetworkUrl = `${baseUrl}/${selectedEntry.name}`
     let rawNetworkText: string | undefined
     let network: AgentNetworkDocument | undefined

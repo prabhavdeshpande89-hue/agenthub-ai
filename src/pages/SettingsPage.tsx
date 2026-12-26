@@ -8,15 +8,16 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { useAgentHub } from '../context/AgentHubContext'
 import { DEFAULT_RUNTIME_CONFIG, LLM_PROVIDER_PRESETS } from '../data/seedData'
+import { detectOtariRegionMismatch } from '../services/llmConfigStore'
 import type { LlmProviderPreset } from '../types/agentic'
 
 export function SettingsPage() {
-  const { llmSettings, runtimeConfig, updateLlmSettings, updateRuntimeConfig, clearAllData } =
+  const { llmSettings, byokReady, runtimeConfig, updateLlmSettings, forgetLlmKey, updateRuntimeConfig, clearAllData } =
     useAgentHub()
 
   const [providerId, setProviderId] = useState<LlmProviderPreset['id']>(llmSettings.providerId)
@@ -31,7 +32,17 @@ export function SettingsPage() {
   const [runtimeSaved, setRuntimeSaved] = useState(false)
   const [confirmResetOpen, setConfirmResetOpen] = useState(false)
 
+  // Keep form fields synchronized with shared store (e.g., changes from Playground or Clear Data).
+  useEffect(() => {
+    setProviderId(llmSettings.providerId)
+    setBaseUrl(llmSettings.baseUrl)
+    setModel(llmSettings.model)
+    setApiKey(llmSettings.apiKey)
+    setSaveKeyLocally(llmSettings.saveKeyLocally)
+  }, [llmSettings])
+
   const selectedPreset = LLM_PROVIDER_PRESETS.find((p) => p.id === providerId) ?? LLM_PROVIDER_PRESETS[0]
+  const regionWarning = detectOtariRegionMismatch(apiKey, baseUrl)
 
   const handleSelectProvider = (nextId: LlmProviderPreset['id']) => {
     setProviderId(nextId)
@@ -62,17 +73,8 @@ export function SettingsPage() {
   }
 
   const handleClearKey = () => {
-    setApiKey('')
-    setSaveKeyLocally(false)
-    updateLlmSettings({
-      enabled: false,
-      providerId,
-      baseUrl: baseUrl.trim(),
-      model: model.trim(),
-      apiKey: '',
-      saveKeyLocally: false,
-    })
-    setSavedNotice('API key removed from memory and local storage.')
+    forgetLlmKey()
+    setSavedNotice('API key removed from memory, local storage, and runtime slots.')
   }
 
   const handleSaveRuntime = (event: FormEvent) => {
@@ -100,7 +102,7 @@ export function SettingsPage() {
               </p>
             </div>
           </div>
-          {llmSettings.apiKey.trim() && (
+          {byokReady && (
             <button
               type="button"
               onClick={handleClearKey}
@@ -110,6 +112,12 @@ export function SettingsPage() {
             </button>
           )}
         </div>
+
+        {regionWarning && (
+          <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+            <strong>Region mismatch:</strong> {regionWarning}
+          </div>
+        )}
 
         <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs leading-relaxed text-amber-900">
           <div className="flex items-start gap-2">

@@ -106,6 +106,9 @@ function parseTargetUrl(input) {
   if (!["http:", "https:"].includes(parsed.protocol)) {
     throw new Error("URL must use https:// (or http:// only for local loopback testing).");
   }
+  if (parsed.username || parsed.password) {
+    throw new Error("URLs containing embedded credentials are not permitted.");
+  }
   const pathname = parsed.pathname;
   if (pathname.endsWith("/agent-manifest.json")) {
     const basePath = pathname.slice(0, -"/agent-manifest.json".length) || "";
@@ -282,23 +285,56 @@ function runStructuralValidation(rawText, label, pairedManifest) {
     findings.push({ code: "M1", status: "fail", message: "Top-level document must be an object." });
   } else {
     if (Array.isArray(parsed.networks)) {
-      const bad = parsed.networks.some((n) => !n?.name || !n?.front_man || !n?.hocon);
+      const bad = parsed.networks.some(
+        (n) =>
+          !n ||
+          typeof n !== "object" ||
+          typeof n.name !== "string" ||
+          !n.name.trim() ||
+          typeof n.front_man !== "string" ||
+          !n.front_man.trim() ||
+          typeof n.hocon !== "string" ||
+          !n.hocon.trim(),
+      );
       findings.push({
         code: "M3",
         status: bad || !parsed.networks.length ? "fail" : "pass",
         message: bad || !parsed.networks.length
-          ? "Each network entry requires name, front_man, and hocon (§3.3)."
+          ? "Each network entry requires non-empty string name, front_man, and hocon (§3.3)."
           : `Manifest lists ${parsed.networks.length} valid network(s).`,
       });
+      if (parsed.actions?.version !== undefined && parsed.actions.version !== 1) {
+        findings.push({
+          code: "R1",
+          status: "fail",
+          message: `Unsupported actions.version (${String(parsed.actions.version)}). Only version 1 is supported.`,
+        });
+      }
+      if (parsed.allowed_peers !== undefined && (!Array.isArray(parsed.allowed_peers) || parsed.allowed_peers.some((p) => typeof p !== "string"))) {
+        findings.push({
+          code: "M5",
+          status: "fail",
+          message: '"allowed_peers" must be an array of origin strings.',
+        });
+      } else {
+        findings.push({
+          code: "M5",
+          status: parsed.peer_policy || parsed.web_policy || parsed.allowed_peers ? "pass" : "review",
+          message: parsed.peer_policy || parsed.allowed_peers ? "Peer policy declared." : "No peer_policy or allowed_peers declared.",
+        });
+      }
       findings.push({
         code: "M4",
-        status: parsed.llm_router ? "pass" : "review",
-        message: parsed.llm_router ? "llm_router declared." : "No llm_router declared (settled by page check).",
-      });
-      findings.push({
-        code: "M5",
-        status: parsed.peer_policy || parsed.web_policy || parsed.allowed_peers ? "pass" : "review",
-        message: parsed.peer_policy || parsed.allowed_peers ? "Peer policy declared." : "No peer_policy or allowed_peers declared.",
+        status: !parsed.llm_router
+          ? "review"
+          : typeof parsed.llm_router === "object" && !Array.isArray(parsed.llm_router)
+            ? "pass"
+            : "fail",
+        message: !parsed.llm_router
+          ? "No llm_router declared (settled by page check)."
+          : typeof parsed.llm_router === "object" && !Array.isArray(parsed.llm_router)
+            ? "llm_router declared."
+            : "llm_router must be an object.",
       });
     }
 
@@ -324,6 +360,27 @@ function runStructuralValidation(rawText, label, pairedManifest) {
       }
 
       const agents = parsed.tools.filter((t) => t && !t.class && !t.toolbox);
+      const declaredFrontMan = pairedManifest?.networks?.[0]?.front_man;
+      if (declaredFrontMan && !agents.some((a) => a.name === declaredFrontMan)) {
+        findings.push({
+          code: "N6",
+          status: "fail",
+          message: `Manifest front_man "${declaredFrontMan}" was not found as an agent in tools[].`,
+        });
+      }
+      const seenToolNames = new Set();
+      const dupToolNames = [];
+      for (const item of parsed.tools) {
+        if (!item || typeof item.name !== "string" || !item.name.trim()) {
+          findings.push({ code: "N5", status: "fail", message: "Every tools[] entry must have a non-empty string name." });
+          continue;
+        }
+        if (seenToolNames.has(item.name)) dupToolNames.push(item.name);
+        seenToolNames.add(item.name);
+      }
+      if (dupToolNames.length) {
+        findings.push({ code: "N5", status: "fail", message: `Duplicate tool/agent name(s): ${dupToolNames.join(", ")}.` });
+      }
       const slyIssues = [];
       for (const agent of agents) {
         const allow = agent.allow;

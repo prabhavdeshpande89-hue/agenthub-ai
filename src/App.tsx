@@ -22,6 +22,7 @@ function App() {
             <Route path="/discover" element={<DiscoverPage />} />
             <Route path="/registry" element={<RegistryPage />} />
             <Route path="/playground" element={<PlaygroundPage />} />
+            <Route path="/agenthub" element={<PlaygroundPage />} />
             <Route path="/validator" element={<ValidatorPage />} />
             <Route path="/logs" element={<LogsPage />} />
             <Route path="/settings" element={<SettingsPage />} />

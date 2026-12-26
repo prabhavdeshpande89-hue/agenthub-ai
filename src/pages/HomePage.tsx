@@ -16,6 +16,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BrandLogo } from '../components/BrandLogo'
 import { NetworkVisualization } from '../components/NetworkVisualization'
+import { QuickAgentDrawer } from '../components/QuickAgentDrawer'
 
 const FEATURES = [
   {
@@ -36,7 +37,7 @@ const FEATURES = [
     icon: Cpu,
     title: 'Browser-Based Runtime',
     description:
-      'Prepared to run published declarative agent networks directly inside the visitor’s browser with no proprietary backend or server runtime.',
+      'Runs published declarative agent networks directly inside the visitor’s browser via the official runtime with no proprietary backend.',
     accent: 'bg-blue-50 text-blue-600 ring-blue-100',
   },
   {
@@ -57,7 +58,7 @@ const FEATURES = [
     icon: Activity,
     title: 'Observable Activity Logs',
     description:
-      'Inspect discovery fetches, validation results, and upcoming runtime execution spans with duration metrics and secret-safe metadata.',
+      'Inspect discovery fetches, validation results, and live runtime TraceBus execution spans with duration metrics and secret-safe metadata.',
     accent: 'bg-violet-50 text-violet-600 ring-violet-100',
   },
 ] as const
@@ -311,6 +312,8 @@ export function HomePage() {
           </div>
         </div>
       </footer>
+
+      <QuickAgentDrawer />
     </div>
   )
 }

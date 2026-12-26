@@ -185,7 +185,7 @@ export interface ActivityLogEntry {
 }
 
 export interface LlmProviderPreset {
-  id: 'otari-us' | 'otari-eu' | 'openrouter' | 'openai' | 'anthropic' | 'ollama' | 'custom'
+  id: 'otari-us' | 'otari-eu' | 'openrouter' | 'openai' | 'gemini' | 'groq' | 'anthropic' | 'huggingface' | 'ollama' | 'custom'
   name: string
   baseUrl: string
   defaultModel: string

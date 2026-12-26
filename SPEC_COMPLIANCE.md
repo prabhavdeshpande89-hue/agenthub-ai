@@ -4,6 +4,12 @@
 >
 > **Reference repo status:** Read-only. Nothing inside `agentic-web/` will be modified.
 
+> **Conformance Status (2026-12-26):**
+> - Official Stage 1 **File Checks (`S1`, `M1–M5`, `L1`, `N1–N12`, `F1`, `R1`)**: **21/21 PASS** (`S2` `WARN` locally on loopback HTTP — HTTPS required on Vercel).
+> - Official `build_network.mjs --check` & `check_partner.mjs`: **PASS**.
+> - Automated QA suite (`npm test`): **13/13 PASS**.
+> - Official Stage 1 **Page Checks (`P1–P6`)**: **BLOCKED in sandbox** (Chrome crashpad failed to launch) — must be run outside sandbox before submission. See [`TESTING_REPORT.md`](TESTING_REPORT.md) and [`MANUAL_TESTING.md`](MANUAL_TESTING.md).
+
 ---
 
 ## 1. Specification Summary

@@ -21,11 +21,19 @@ import { StatusBadge } from '../components/StatusBadge'
 import { useAgentHub } from '../context/AgentHubContext'
 import { LLM_PROVIDER_PRESETS } from '../data/seedData'
 import {
+  detectOtariRegionMismatch,
+  detectProviderPresetForKey,
+  getLlmConfigSignature,
+  isByokReady,
+  llmConfigStore,
+} from '../services/llmConfigStore'
+import {
   deriveOriginBase,
   redactPotentialSecrets,
 } from '../services/runtimeService'
 import type { AgentRuntimeSession } from '../services/runtimeService'
-import type { LlmProviderPreset, PlaygroundMessage } from '../types/agentic'
+import { isSessionMatching, RuntimeSessionManager } from '../services/sessionController'
+import type { LlmProviderPreset, LlmSettings, PlaygroundMessage } from '../types/agentic'
 import type { RuntimeTraceEvent } from '../types/runtime'
 
 interface LiveTimelineItem {
@@ -45,12 +53,14 @@ export function PlaygroundPage() {
   const {
     agents,
     llmSettings,
+    byokReady,
     runtimeConfig,
     runtimeService,
     requestPeerConsent,
     requestActionConfirmation,
     recordConfirmedPeer,
     updateLlmSettings,
+    forgetLlmKey,
     addLog,
   } = useAgentHub()
 
@@ -68,25 +78,57 @@ export function PlaygroundPage() {
   const [sessionState, setSessionState] = useState<'idle' | 'booting' | 'ready' | 'error'>('idle')
   const [sessionError, setSessionError] = useState<string | null>(null)
   const [activeMeta, setActiveMeta] = useState<{
+    targetId: string
     networkName: string
     frontMan: string
     originBase: string
     isExternalPeer: boolean
     actionNames: Array<{ name: string; effect: string }>
+    configSignature: string
+    hasByokKey: boolean
   } | null>(null)
 
-  const sessionRef = useRef<AgentRuntimeSession | null>(null)
+  // Owns the single active runtime lifecycle & prevents stale async compilations
+  // from overwriting a newer selected network.
+  const managerRef = useRef<RuntimeSessionManager<AgentRuntimeSession>>(new RuntimeSessionManager())
+
   const [taskInput, setTaskInput] = useState('')
-  const [messages, setMessages] = useState<PlaygroundMessage[]>([])
-  const [timeline, setTimeline] = useState<LiveTimelineItem[]>([])
+  // Separate conversation & trace state per network target so switching never mixes histories.
+  const [conversationsByTarget, setConversationsByTarget] = useState<Record<string, PlaygroundMessage[]>>({})
+  const [timelinesByTarget, setTimelinesByTarget] = useState<Record<string, LiveTimelineItem[]>>({})
   const [execState, setExecState] = useState<'idle' | 'running' | 'error' | 'done'>('idle')
 
-  // Inline BYOK settings bar (keeps Playground usable standalone & by check_site.mjs)
+  const messages = conversationsByTarget[targetId] ?? []
+  const timeline = timelinesByTarget[targetId] ?? []
+
+  const appendMessage = useCallback((forTargetId: string, msg: PlaygroundMessage) => {
+    setConversationsByTarget((prev) => ({
+      ...prev,
+      [forTargetId]: [...(prev[forTargetId] ?? []), msg],
+    }))
+  }, [])
+
+  // Inline BYOK settings bar synced with shared llmConfigStore.
+  // Keep AI model settings open by default when no key is configured so visitors
+  // (and automated conformance checks) can immediately locate key/key-save controls.
+  const [settingsOpen, setSettingsOpen] = useState(!byokReady)
+  const lastDetectedProviderRef = useRef<LlmProviderPreset['id'] | null>(
+    detectProviderPresetForKey(llmSettings.apiKey),
+  )
   const [keyDraft, setKeyDraft] = useState(llmSettings.apiKey)
   const [providerDraft, setProviderDraft] = useState<LlmProviderPreset['id']>(llmSettings.providerId)
   const [modelDraft, setModelDraft] = useState(llmSettings.model)
   const [baseUrlDraft, setBaseUrlDraft] = useState(llmSettings.baseUrl)
+  const [saveLocallyDraft, setSaveLocallyDraft] = useState(llmSettings.saveKeyLocally)
   const [settingsSavedMsg, setSettingsSavedMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    setKeyDraft(llmSettings.apiKey)
+    setProviderDraft(llmSettings.providerId)
+    setModelDraft(llmSettings.model)
+    setBaseUrlDraft(llmSettings.baseUrl)
+    setSaveLocallyDraft(llmSettings.saveKeyLocally)
+  }, [llmSettings])
 
   // Deterministic zero-key action args
   const [detQuery, setDetQuery] = useState('')
@@ -98,93 +140,114 @@ export function PlaygroundPage() {
     [agents, targetId],
   )
 
-  const handleTraceEvent = useCallback(
-    (ev: RuntimeTraceEvent) => {
-      const interesting = new Set([
-        'compile',
-        'run',
-        'agent',
-        'llm',
-        'tool',
-        'remote_fetch',
-        'remote_call',
-        'action_catalog',
-      ])
-      if (!interesting.has(ev.kind)) return
+  const expectedOriginBase = useMemo(() => {
+    if (targetId === HUB_TARGET_ID) {
+      return typeof window !== 'undefined' ? window.location.origin : ''
+    }
+    if (!selectedPeer) return ''
+    try {
+      return deriveOriginBase(selectedPeer.manifestUrl || selectedPeer.networkUrl)
+    } catch {
+      return ''
+    }
+  }, [targetId, selectedPeer])
 
-      const id = ev.id || `${ev.kind}-${ev.seq}`
-      const rawLabel =
-        ev.kind === 'agent'
-          ? `Agent: ${ev.agent || 'unknown'}`
-          : ev.kind === 'tool'
-            ? `Tool: ${ev.tool || ev.name || 'call'}`
-            : ev.kind === 'llm'
-              ? `LLM Request${ev.model ? ` (${String(ev.model)})` : ''}`
-              : ev.kind === 'remote_fetch'
-                ? `Peer Fetch: ${ev.peerOrigin || ''}`
-                : ev.kind === 'remote_call'
-                  ? `Peer Call: ${ev.network || ev.peerOrigin || ''}`
-                  : ev.kind === 'compile'
-                    ? `Compile Network`
-                    : ev.kind === 'action_catalog'
-                      ? 'Website Actions Connected'
-                      : 'Execution Turn'
+  const inlineRegionWarning = detectOtariRegionMismatch(keyDraft, baseUrlDraft)
 
-      const rawDetail =
-        ev.error
-          ? String(ev.error)
-          : ev.answerPreview
-            ? String(ev.answerPreview)
-            : ev.responsePreview
-              ? String(ev.responsePreview)
-              : ev.kind === 'action_catalog'
-                ? `Registered ${String((ev as { count?: number }).count ?? 0)} local website_* tools`
-                : ev.origin
-                  ? `Origin: ${ev.origin}`
-                  : ''
+  const recordTraceForTarget = useCallback((forTargetId: string, mySeq: number, ev: RuntimeTraceEvent) => {
+    // Discard trace events from disposed or superseded network sessions.
+    if (!managerRef.current.isCurrent(mySeq)) return
 
-      const detail = redactPotentialSecrets(rawDetail, llmSettings.apiKey).slice(0, 220)
-      const status: LiveTimelineItem['status'] =
-        ev.status === 'error' || ev.error
-          ? 'error'
-          : ev.phase === 'end' || ev.phase === 'note'
-            ? 'ok'
-            : 'running'
+    const interesting = new Set([
+      'compile',
+      'run',
+      'agent',
+      'model_call',
+      'tool',
+      'remote_fetch',
+      'remote_call',
+      'action_catalog',
+    ])
+    if (!interesting.has(ev.kind)) return
 
-      setTimeline((prev) => {
-        const idx = prev.findIndex((item) => item.id === id)
-        const nextItem: LiveTimelineItem = {
-          id,
-          phase: ev.phase,
-          kind: ev.kind,
-          label: rawLabel,
-          detail,
-          status,
-          durationMs: typeof ev.durationMs === 'number' ? Math.round(ev.durationMs) : undefined,
-          timestamp: new Date(ev.wall || Date.now()).toISOString(),
-        }
-        if (idx >= 0) {
-          const copy = prev.slice()
-          copy[idx] = nextItem
-          return copy
-        }
-        return [...prev.slice(-49), nextItem]
-      })
-    },
-    [llmSettings.apiKey],
-  )
+    const id = ev.id || `${ev.kind}-${ev.seq}`
+    const rawLabel =
+      ev.kind === 'agent'
+        ? `Agent: ${ev.agent || 'unknown'}`
+        : ev.kind === 'tool'
+          ? `Tool: ${ev.tool || ev.name || 'call'}`
+          : ev.kind === 'model_call'
+            ? `LLM Request${ev.model ? ` (${String(ev.model)})` : ''}`
+            : ev.kind === 'remote_fetch'
+              ? `Peer Fetch: ${ev.peerOrigin || ''}`
+              : ev.kind === 'remote_call'
+                ? `Peer Call: ${ev.network || ev.peerOrigin || ''}`
+                : ev.kind === 'compile'
+                  ? 'Compile Network'
+                  : ev.kind === 'action_catalog'
+                    ? 'Website Actions Connected'
+                    : 'Execution Turn'
+
+    const rawDetail = ev.error
+      ? String(ev.error)
+      : ev.answerPreview
+        ? String(ev.answerPreview)
+        : ev.responsePreview
+          ? String(ev.responsePreview)
+          : ev.kind === 'action_catalog'
+            ? `Registered ${String((ev as { count?: number }).count ?? 0)} local website_* tools`
+            : ev.origin
+              ? `Origin: ${ev.origin}`
+              : ''
+
+    const latestKey = llmConfigStore.getSnapshot().apiKey
+    const detail = redactPotentialSecrets(rawDetail, latestKey).slice(0, 220)
+    const status: LiveTimelineItem['status'] =
+      ev.status === 'error' || ev.error
+        ? 'error'
+        : ev.phase === 'end' || ev.phase === 'note'
+          ? 'ok'
+          : 'running'
+
+    setTimelinesByTarget((prev) => {
+      const currentList = prev[forTargetId] ?? []
+      const idx = currentList.findIndex((item) => item.id === id)
+      const nextItem: LiveTimelineItem = {
+        id,
+        phase: ev.phase,
+        kind: ev.kind,
+        label: rawLabel,
+        detail,
+        status,
+        durationMs: typeof ev.durationMs === 'number' ? Math.round(ev.durationMs) : undefined,
+        timestamp: new Date(ev.wall || Date.now()).toISOString(),
+      }
+      const nextList =
+        idx >= 0
+          ? currentList.map((item, i) => (i === idx ? nextItem : item))
+          : [...currentList.slice(-49), nextItem]
+      return {
+        ...prev,
+        [forTargetId]: nextList,
+      }
+    })
+  }, [])
 
   const disposeCurrentSession = useCallback(() => {
-    sessionRef.current?.dispose()
-    sessionRef.current = null
+    managerRef.current.disposeAll()
     setActiveMeta(null)
   }, [])
 
   const bootSession = useCallback(
-    async (nextTargetId: string, overrideSettings = llmSettings) => {
-      disposeCurrentSession()
+    async (nextTargetId: string, overrideSettings?: LlmSettings) => {
+      const effectiveSettings = overrideSettings ?? llmConfigStore.getSnapshot()
+      // Immediately dispose and invalidate previous network BEFORE starting the new compile.
+      const mySeq = managerRef.current.beginSwitch(nextTargetId)
+
+      setActiveMeta(null)
       setSessionError(null)
       setSessionState('booting')
+      setExecState('idle')
 
       const isExternal = nextTargetId !== HUB_TARGET_ID
       let originBase: string
@@ -193,16 +256,20 @@ export function PlaygroundPage() {
       if (isExternal) {
         const peer = agents.find((a) => a.id === nextTargetId)
         if (!peer) {
-          setSessionState('error')
-          setSessionError('Selected peer was not found in the registry.')
+          if (managerRef.current.isCurrent(mySeq)) {
+            setSessionState('error')
+            setSessionError('Selected peer was not found in the registry.')
+          }
           return null
         }
         peerLabel = peer.name
         try {
           originBase = deriveOriginBase(peer.manifestUrl || peer.networkUrl)
         } catch (err) {
-          setSessionState('error')
-          setSessionError(err instanceof Error ? err.message : 'Invalid peer URL.')
+          if (managerRef.current.isCurrent(mySeq)) {
+            setSessionState('error')
+            setSessionError(err instanceof Error ? err.message : 'Invalid peer URL.')
+          }
           return null
         }
 
@@ -213,6 +280,7 @@ export function PlaygroundPage() {
           peerOrigin: originBase,
           requestText: `Load published agent-manifest.json and network definition for "${peer.networkName}" (fetch-and-run-locally in your browser). Your API key will NOT be sent to this peer.`,
         })
+        if (!managerRef.current.isCurrent(mySeq)) return null
         if (decision === 'decline') {
           setSessionState('idle')
           setSessionError(`Consent declined. No request was sent to ${originBase}.`)
@@ -224,24 +292,32 @@ export function PlaygroundPage() {
 
       try {
         const session = await runtimeService.createSession({
+          targetId: nextTargetId,
           originBase,
           isExternalPeer: isExternal,
-          llmSettings: overrideSettings,
+          llmSettings: effectiveSettings,
           runtimeConfig,
           hooks: {
             onConsent: requestPeerConsent,
             onActionConfirm: requestActionConfirmation,
-            onTraceEvent: handleTraceEvent,
+            onTraceEvent: (ev) => recordTraceForTarget(nextTargetId, mySeq, ev),
           },
         })
 
-        sessionRef.current = session
+        // Commit ONLY if this compile still matches the latest selected network.
+        if (!managerRef.current.commitIfCurrent(mySeq, session)) {
+          return null
+        }
+
         setActiveMeta({
+          targetId: session.targetId,
           networkName: session.networkName,
           frontMan: session.frontMan,
           originBase: session.originBase,
           isExternalPeer: session.isExternalPeer,
           actionNames: session.actionsCatalog.map((a) => ({ name: a.name, effect: a.effect })),
+          configSignature: session.configSignature,
+          hasByokKey: session.hasByokKey,
         })
         setSessionState('ready')
 
@@ -254,14 +330,15 @@ export function PlaygroundPage() {
           category: 'runtime',
           status: 'success',
           durationMs: null,
-          details: `${session.actionsCatalog.length} website action(s) registered via official runtime.`,
+          details: `${session.actionsCatalog.length} website action(s) registered via official runtime (${session.hasByokKey ? 'BYOK active' : 'zero-key'}).`,
           isDemoData: false,
         })
         return session
       } catch (err) {
+        if (!managerRef.current.isCurrent(mySeq)) return null
         const msg = redactPotentialSecrets(
           err instanceof Error ? err.message : String(err),
-          overrideSettings.apiKey,
+          effectiveSettings.apiKey,
         )
         setSessionState('error')
         setSessionError(msg)
@@ -280,10 +357,8 @@ export function PlaygroundPage() {
     [
       agents,
       addLog,
-      disposeCurrentSession,
-      handleTraceEvent,
-      llmSettings,
       recordConfirmedPeer,
+      recordTraceForTarget,
       requestActionConfirmation,
       requestPeerConsent,
       runtimeConfig,
@@ -291,126 +366,155 @@ export function PlaygroundPage() {
     ],
   )
 
-  // Auto-boot AgentHub AI's own local network on mount (zero-key safe!).
+  // Always match BOTH target network (targetId + originBase) AND LLM config signature!
+  const currentConfigSig = getLlmConfigSignature(llmSettings)
   useEffect(() => {
     if (targetId === HUB_TARGET_ID) {
-      void bootSession(HUB_TARGET_ID)
+      if (isSessionMatching(managerRef.current.activeSession, HUB_TARGET_ID, expectedOriginBase, currentConfigSig)) {
+        return
+      }
+      void bootSession(HUB_TARGET_ID, llmSettings)
+    } else if (
+      managerRef.current.activeSession &&
+      !isSessionMatching(managerRef.current.activeSession, targetId, expectedOriginBase, currentConfigSig)
+    ) {
+      // Never retain a previous network's session when target or config diverges.
+      disposeCurrentSession()
+      setSessionState('idle')
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetId, expectedOriginBase, currentConfigSig])
+
+  useEffect(() => {
     return () => {
       disposeCurrentSession()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [disposeCurrentSession])
 
-  const handleSelectTarget = async (nextId: string) => {
-    setTargetId(nextId)
-    setMessages([])
-    setTimeline([])
+  const handleSelectTarget = (nextId: string) => {
+    if (nextId === targetId) return
+    // ALWAYS dispose the previous network immediately — for local AND external switches!
+    disposeCurrentSession()
+    setSessionError(null)
     setExecState('idle')
-    if (nextId === HUB_TARGET_ID) {
-      await bootSession(nextId)
-    } else {
-      disposeCurrentSession()
-      setSessionState('idle')
-      setSessionError(null)
-    }
+    setSessionState(nextId === HUB_TARGET_ID ? 'booting' : 'idle')
+    setTargetId(nextId)
   }
 
   const handleSaveInlineKey = async (event: FormEvent) => {
     event.preventDefault()
-    const nextSettings = {
-      ...llmSettings,
+    const prevSig = getLlmConfigSignature(llmConfigStore.getSnapshot())
+    const nextSettings: LlmSettings = {
+      ...llmConfigStore.getSnapshot(),
       enabled: Boolean(keyDraft.trim()),
       providerId: providerDraft,
       baseUrl: baseUrlDraft.trim(),
       model: modelDraft.trim(),
       apiKey: keyDraft.trim(),
+      saveKeyLocally: saveLocallyDraft,
     }
+    const nextSig = getLlmConfigSignature(nextSettings)
     updateLlmSettings(nextSettings)
-    setSettingsSavedMsg('Applied to runtime session.')
-    window.setTimeout(() => setSettingsSavedMsg(null), 2500)
-    await bootSession(targetId, nextSettings)
+    setSettingsSavedMsg(
+      isByokReady(nextSettings)
+        ? `BYOK ready (${nextSettings.providerId}) — applied to runtime.`
+        : 'Saved without API key (zero-key mode).',
+    )
+    window.setTimeout(() => setSettingsSavedMsg(null), 3000)
+    // On the local hub, a changed configSignature triggers the single useEffect
+    // recompile automatically — avoid starting a duplicate parallel bootSession().
+    if (targetId === HUB_TARGET_ID) {
+      if (prevSig === nextSig && !isSessionMatching(managerRef.current.activeSession, HUB_TARGET_ID, expectedOriginBase, nextSig)) {
+        await bootSession(HUB_TARGET_ID, nextSettings)
+      }
+      return
+    }
+    if (managerRef.current.activeSession?.targetId === targetId) {
+      await bootSession(targetId, nextSettings)
+    }
   }
+
+  const isActiveSessionReady = Boolean(
+    sessionState === 'ready' &&
+      activeMeta &&
+      activeMeta.targetId === targetId &&
+      activeMeta.originBase.replace(/\/$/, '').toLowerCase() === expectedOriginBase.replace(/\/$/, '').toLowerCase() &&
+      activeMeta.configSignature === currentConfigSig,
+  )
 
   const handleExecute = async (event?: FormEvent) => {
     event?.preventDefault()
     const prompt = taskInput.trim()
     if (!prompt) return
 
-    let activeSession = sessionRef.current
-    if (!activeSession) {
-      activeSession = await bootSession(targetId)
-      if (!activeSession) return
+    const latestSettings = llmConfigStore.getSnapshot()
+    const latestSig = getLlmConfigSignature(latestSettings)
+    const runTargetId = targetId
+
+    let activeSession = managerRef.current.activeSession
+    if (!activeSession || !isSessionMatching(activeSession, runTargetId, expectedOriginBase, latestSig)) {
+      const booted = await bootSession(runTargetId, latestSettings)
+      if (!booted) return
+      activeSession = booted
     }
+
+    if (managerRef.current.activeSession !== activeSession || activeSession.targetId !== runTargetId) return
 
     const now = new Date().toISOString()
     setExecState('running')
-    setMessages((prev) => [
-      ...prev,
-      { id: `u-${Date.now()}`, role: 'user', content: prompt, timestamp: now, status: 'sent' },
-    ])
+    appendMessage(runTargetId, {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      content: prompt,
+      timestamp: now,
+      status: 'sent',
+    })
     setTaskInput('')
 
     const result = await activeSession.runTurn(prompt)
 
+    // Ignore late turn completion if the user switched networks or cancelled mid-flight.
+    if (managerRef.current.activeSession !== activeSession || activeSession.isDisposed()) {
+      return
+    }
+
     if (result.status === 'completed') {
       setExecState('done')
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}`,
-          role: 'assistant',
-          content: result.text,
-          timestamp: new Date().toISOString(),
-          status: 'sent',
-          agentName: activeSession.frontMan,
-        },
-      ])
+      appendMessage(runTargetId, {
+        id: `a-${Date.now()}`,
+        role: 'assistant',
+        content: result.text,
+        timestamp: new Date().toISOString(),
+        status: 'sent',
+        agentName: activeSession.frontMan,
+      })
       addLog({
         agentName: activeSession.networkName,
         action: `Executed task via ${activeSession.frontMan}`,
         category: 'runtime',
         status: 'success',
         durationMs: result.durationMs,
-        details: result.text.slice(0, 140),
+        details: redactPotentialSecrets(result.text, latestSettings.apiKey).slice(0, 140),
         isDemoData: false,
       })
-    } else if (result.status === 'no-key') {
+    } else if (result.status === 'no-key' || result.status === 'cancelled') {
       setExecState('idle')
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `s-${Date.now()}`,
-          role: 'system',
-          content: result.text,
-          timestamp: new Date().toISOString(),
-          status: 'preview',
-        },
-      ])
-    } else if (result.status === 'cancelled') {
-      setExecState('idle')
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `s-${Date.now()}`,
-          role: 'system',
-          content: result.text,
-          timestamp: new Date().toISOString(),
-          status: 'preview',
-        },
-      ])
+      appendMessage(runTargetId, {
+        id: `s-${Date.now()}`,
+        role: 'system',
+        content: result.text,
+        timestamp: new Date().toISOString(),
+        status: 'preview',
+      })
     } else {
       setExecState('error')
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `e-${Date.now()}`,
-          role: 'system',
-          content: result.text,
-          timestamp: new Date().toISOString(),
-          status: 'error',
-        },
-      ])
+      appendMessage(runTargetId, {
+        id: `e-${Date.now()}`,
+        role: 'system',
+        content: result.text,
+        timestamp: new Date().toISOString(),
+        status: 'error',
+      })
       addLog({
         agentName: activeSession.networkName,
         action: 'Runtime task execution failed',
@@ -427,53 +531,53 @@ export function PlaygroundPage() {
     disposeCurrentSession()
     setExecState('idle')
     setSessionState('idle')
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `c-${Date.now()}`,
-        role: 'system',
-        content: 'Active runtime session cancelled and disposed.',
-        timestamp: new Date().toISOString(),
-        status: 'preview',
-      },
-    ])
+    appendMessage(targetId, {
+      id: `c-${Date.now()}`,
+      role: 'system',
+      content: 'Active runtime session cancelled and disposed.',
+      timestamp: new Date().toISOString(),
+      status: 'preview',
+    })
   }
 
   const handleRunDeterministic = async (actionName: string, args: Record<string, unknown>, label: string) => {
-    let activeSession = sessionRef.current
-    if (!activeSession || activeSession.isExternalPeer) {
-      activeSession = await bootSession(HUB_TARGET_ID)
-      if (!activeSession) return
+    const latestSettings = llmConfigStore.getSnapshot()
+    const latestSig = getLlmConfigSignature(latestSettings)
+    const hubOrigin = window.location.origin
+
+    // Always switch cleanly to HUB_TARGET_ID before executing AgentHub local website_* actions.
+    if (targetId !== HUB_TARGET_ID) {
+      setTargetId(HUB_TARGET_ID)
     }
+
+    let activeSession = managerRef.current.activeSession
+    if (!activeSession || !isSessionMatching(activeSession, HUB_TARGET_ID, hubOrigin, latestSig)) {
+      const booted = await bootSession(HUB_TARGET_ID, latestSettings)
+      if (!booted) return
+      activeSession = booted
+    }
+
     setDetBusy(true)
-    const now = new Date().toISOString()
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `du-${Date.now()}`,
-        role: 'user',
-        content: `[Zero-Key Action] ${label}`,
-        timestamp: now,
-        status: 'sent',
-      },
-    ])
+    appendMessage(HUB_TARGET_ID, {
+      id: `du-${Date.now()}`,
+      role: 'user',
+      content: `[Zero-Key Action] ${label}`,
+      timestamp: new Date().toISOString(),
+      status: 'sent',
+    })
 
     const res = await activeSession.runDeterministicAction(actionName, args)
     setDetBusy(false)
 
     if (res.ok) {
-      const formatted = JSON.stringify(res.result, null, 2)
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `da-${Date.now()}`,
-          role: 'assistant',
-          content: formatted,
-          timestamp: new Date().toISOString(),
-          status: 'sent',
-          agentName: `website_${actionName}`,
-        },
-      ])
+      appendMessage(HUB_TARGET_ID, {
+        id: `da-${Date.now()}`,
+        role: 'assistant',
+        content: JSON.stringify(res.result, null, 2),
+        timestamp: new Date().toISOString(),
+        status: 'sent',
+        agentName: `website_${actionName}`,
+      })
       addLog({
         agentName: `website_${actionName}`,
         action: `Executed deterministic action (${label})`,
@@ -484,16 +588,13 @@ export function PlaygroundPage() {
         isDemoData: false,
       })
     } else {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `de-${Date.now()}`,
-          role: 'system',
-          content: `Action "${actionName}" (${res.status}): ${res.error || 'Refused'}`,
-          timestamp: new Date().toISOString(),
-          status: res.status === 'cancelled' ? 'preview' : 'error',
-        },
-      ])
+      appendMessage(HUB_TARGET_ID, {
+        id: `de-${Date.now()}`,
+        role: 'system',
+        content: `Action "${actionName}" (${res.status}): ${res.error || 'Refused'}`,
+        timestamp: new Date().toISOString(),
+        status: res.status === 'cancelled' ? 'preview' : 'error',
+      })
       addLog({
         agentName: `website_${actionName}`,
         action: `Deterministic action ${res.status}`,
@@ -507,13 +608,13 @@ export function PlaygroundPage() {
   }
 
   const handleClear = () => {
-    setMessages([])
-    setTimeline([])
+    setConversationsByTarget((prev) => ({ ...prev, [targetId]: [] }))
+    setTimelinesByTarget((prev) => ({ ...prev, [targetId]: [] }))
     setExecState('idle')
-    sessionRef.current?.reset()
+    if (managerRef.current.activeSession?.targetId === targetId) {
+      managerRef.current.activeSession.reset()
+    }
   }
-
-  const hasKey = Boolean(llmSettings.apiKey.trim())
 
   return (
     <div className="space-y-5">
@@ -522,7 +623,11 @@ export function PlaygroundPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600 ring-1 ring-blue-100">
-              <Cpu className="h-4.5 w-4.5" />
+              {sessionState === 'booting' ? (
+                <Loader2 className="h-4.5 w-4.5 animate-spin" />
+              ) : (
+                <Cpu className="h-4.5 w-4.5" />
+              )}
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -531,7 +636,7 @@ export function PlaygroundPage() {
                 </p>
                 <StatusBadge
                   status={
-                    sessionState === 'ready'
+                    isActiveSessionReady
                       ? 'validated'
                       : sessionState === 'booting'
                         ? 'pending'
@@ -540,24 +645,37 @@ export function PlaygroundPage() {
                           : 'unverified'
                   }
                   label={
-                    sessionState === 'ready'
+                    isActiveSessionReady
                       ? `Loaded: ${activeMeta?.networkName}`
                       : sessionState === 'booting'
-                        ? 'Compiling…'
+                        ? 'Switching / Compiling…'
                         : sessionState === 'error'
                           ? 'Load Failed'
-                          : 'Not Loaded'
+                          : 'Not Connected'
                   }
+                />
+                <StatusBadge
+                  status={byokReady ? 'success' : 'unverified'}
+                  label={byokReady ? `BYOK ready (${llmSettings.providerId})` : 'Zero-key mode'}
                 />
               </div>
               <p className="text-[11px] text-slate-500">
-                Running verbatim <code className="font-mono">/runtime/index.js</code> (Apache 2.0) · {hasKey ? `LLM Ready (${llmSettings.providerId})` : 'Zero-key mode active (add key for LLM turns)'}
+                Running verbatim <code className="font-mono">/runtime/index.js</code> (Apache 2.0) ·{' '}
+                {byokReady
+                  ? `Model: ${llmSettings.model || 'network default'} · ${llmSettings.saveKeyLocally ? 'Persisted locally' : 'In-memory only'}`
+                  : 'Add an optional key for natural-language multi-agent turns'}
               </p>
             </div>
           </div>
 
-          <details className="w-full sm:w-auto">
-            <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100">
+          <details open={settingsOpen} className="w-full sm:w-auto">
+            <summary
+              onClick={(e) => {
+                e.preventDefault()
+                setSettingsOpen((prev) => !prev)
+              }}
+              className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
               <Settings2 className="h-3.5 w-3.5" />
               AI model settings
             </summary>
@@ -607,7 +725,7 @@ export function PlaygroundPage() {
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-medium text-slate-600">
-                  API Key (memory by default)
+                  API Key (in-memory by default)
                 </label>
                 <div className="mt-1 flex gap-2">
                   <input
@@ -615,8 +733,25 @@ export function PlaygroundPage() {
                     data-agent-check="key"
                     autoComplete="off"
                     value={keyDraft}
-                    onChange={(e) => setKeyDraft(e.target.value)}
-                    placeholder="otk_... / sk-or-... / sk-..."
+                    onChange={(e) => {
+                      const nextKey = e.target.value
+                      setKeyDraft(nextKey)
+                      const detected = detectProviderPresetForKey(nextKey)
+                      if (detected && detected !== lastDetectedProviderRef.current) {
+                        lastDetectedProviderRef.current = detected
+                        const preset = LLM_PROVIDER_PRESETS.find((p) => p.id === detected)
+                        if (preset) {
+                          setProviderDraft(detected)
+                          setBaseUrlDraft(preset.baseUrl)
+                          if (preset.defaultModel) {
+                            setModelDraft(preset.defaultModel)
+                          }
+                        }
+                      } else if (!detected) {
+                        lastDetectedProviderRef.current = null
+                      }
+                    }}
+                    placeholder="otk_... / sk-or-... / AIza... / sk-..."
                     className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs"
                   />
                   <button
@@ -627,6 +762,34 @@ export function PlaygroundPage() {
                     <KeyRound className="h-3.5 w-3.5" />
                     Save and start
                   </button>
+                </div>
+                {inlineRegionWarning && (
+                  <p className="mt-1.5 rounded-lg bg-rose-50 px-2 py-1 text-[11px] text-rose-700">
+                    {inlineRegionWarning}
+                  </p>
+                )}
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={saveLocallyDraft}
+                      onChange={(e) => setSaveLocallyDraft(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600"
+                    />
+                    Remember key in localStorage
+                  </label>
+                  {byokReady && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        forgetLlmKey()
+                        setSettingsSavedMsg('Key cleared (zero-key mode).')
+                      }}
+                      className="text-[11px] font-medium text-rose-600 hover:underline"
+                    >
+                      Forget Key
+                    </button>
+                  )}
                 </div>
                 {settingsSavedMsg && (
                   <p className="mt-1 inline-flex items-center gap-1 text-[11px] text-emerald-700">
@@ -718,6 +881,16 @@ export function PlaygroundPage() {
               type="button"
               disabled={detBusy || !detUrl.trim()}
               onClick={() =>
+                handleRunDeterministic('validate_spec', { url: detUrl.trim() }, `validate_spec("${detUrl.trim()}")`)
+              }
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-emerald-200 hover:bg-emerald-50 disabled:opacity-40"
+            >
+              Validate URL
+            </button>
+            <button
+              type="button"
+              disabled={detBusy || !detUrl.trim()}
+              onClick={() =>
                 handleRunDeterministic('register_agent', { url: detUrl.trim() }, `register_agent("${detUrl.trim()}")`)
               }
               className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-40"
@@ -794,37 +967,53 @@ export function PlaygroundPage() {
                 </h2>
                 <StatusBadge
                   status={
-                    execState === 'running'
+                    sessionState === 'booting'
                       ? 'pending'
-                      : execState === 'error'
-                        ? 'error'
-                        : execState === 'done'
-                          ? 'success'
-                          : 'unverified'
+                      : execState === 'running'
+                        ? 'pending'
+                        : execState === 'error'
+                          ? 'error'
+                          : execState === 'done'
+                            ? 'success'
+                            : isActiveSessionReady
+                              ? 'validated'
+                              : 'unverified'
                   }
                   label={
-                    execState === 'running'
-                      ? 'Running'
-                      : execState === 'error'
-                        ? 'Error'
-                        : execState === 'done'
-                          ? 'Completed'
-                          : 'Ready'
+                    sessionState === 'booting'
+                      ? 'Loading Network…'
+                      : execState === 'running'
+                        ? 'Running'
+                        : execState === 'error'
+                          ? 'Error'
+                          : execState === 'done'
+                            ? 'Completed'
+                            : isActiveSessionReady
+                              ? 'Ready'
+                              : 'Disconnected'
                   }
                 />
               </div>
-              {activeMeta && (
+              {isActiveSessionReady && activeMeta ? (
                 <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
-                  front_man: {activeMeta.frontMan} · {activeMeta.actionNames.length} website tool(s)
+                  front_man: {activeMeta.frontMan} · {activeMeta.actionNames.length} website tool(s) · {activeMeta.originBase}
+                </p>
+              ) : (
+                <p className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
+                  {sessionState === 'booting'
+                    ? 'Disposing previous runtime and compiling selected network…'
+                    : selectedPeer
+                      ? 'Click "Connect Peer" to approve loading this external network.'
+                      : 'Preparing local AgentHub AI runtime…'}
                 </p>
               )}
             </div>
 
             <div className="flex items-center gap-2">
-              {selectedPeer && sessionState !== 'ready' && (
+              {selectedPeer && !isActiveSessionReady && sessionState !== 'booting' && (
                 <button
                   type="button"
-                  onClick={() => bootSession(selectedPeer.id)}
+                  onClick={() => bootSession(selectedPeer.id, llmConfigStore.getSnapshot())}
                   className="inline-flex items-center gap-1 rounded-xl bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-700"
                 >
                   <ShieldCheck className="h-3.5 w-3.5" />
@@ -835,10 +1024,11 @@ export function PlaygroundPage() {
                 <button
                   type="button"
                   onClick={handleCancel}
+                  aria-label="Stop running task"
                   className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-700"
                 >
                   <Square className="h-3 w-3" />
-                  Cancel
+                  Stop
                 </button>
               )}
               <button
@@ -857,13 +1047,23 @@ export function PlaygroundPage() {
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center py-8 text-center">
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
-                  <Play className="h-5 w-5" />
+                  {sessionState === 'booting' ? (
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                  ) : (
+                    <Play className="h-5 w-5" />
+                  )}
                 </div>
                 <h3 className="mt-3 text-sm font-semibold text-slate-900">
-                  {selectedPeer ? 'External Peer Selected' : 'Live 3-Agent Network Ready'}
+                  {sessionState === 'booting'
+                    ? 'Compiling Selected Network…'
+                    : selectedPeer
+                      ? isActiveSessionReady
+                        ? `Connected: ${activeMeta?.frontMan}`
+                        : 'External Peer Selected'
+                      : 'Live 3-Agent Network Ready'}
                 </h3>
                 <p className="mt-1 max-w-sm text-xs leading-relaxed text-slate-500">
-                  {selectedPeer
+                  {selectedPeer && !isActiveSessionReady
                     ? 'Click "Connect Peer" to approve loading this peer’s manifest and run it locally in your browser (your API key is never shared with the peer).'
                     : 'Run deterministic zero-key actions above immediately, or add your LLM key to run full multi-agent coordination (task_coordinator → discovery_agent / validation_agent).'}
                 </p>
@@ -905,12 +1105,30 @@ export function PlaygroundPage() {
               rows={3}
               value={taskInput}
               onChange={(e) => setTaskInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  if (
+                    taskInput.trim() &&
+                    execState !== 'running' &&
+                    sessionState !== 'booting' &&
+                    isActiveSessionReady
+                  ) {
+                    void handleExecute()
+                  }
+                }
+              }}
+              disabled={sessionState === 'booting'}
               placeholder={
-                hasKey
-                  ? 'Ask task_coordinator to search, discover, validate, or register a network…'
-                  : 'Enter a prompt (add an LLM key in AI model settings for live multi-agent turns)…'
+                sessionState === 'booting'
+                  ? 'Switching and compiling selected network…'
+                  : selectedPeer && !isActiveSessionReady
+                    ? 'Connect this external peer first to enable task execution…'
+                    : byokReady
+                      ? `Ask ${activeMeta?.frontMan || 'task_coordinator'}…`
+                      : `Ask ${activeMeta?.frontMan || 'task_coordinator'}… (configure AI model settings above for live turns)`
               }
-              className="w-full resize-none rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+              className="w-full resize-none rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
             />
             <div className="mt-2.5 flex items-center justify-between gap-3">
               <span className="text-[11px] text-slate-500">
@@ -921,15 +1139,20 @@ export function PlaygroundPage() {
               <button
                 type="submit"
                 data-agent-check="send"
-                disabled={!taskInput.trim() || execState === 'running' || sessionState === 'booting'}
+                disabled={
+                  !taskInput.trim() ||
+                  execState === 'running' ||
+                  sessionState === 'booting' ||
+                  !isActiveSessionReady
+                }
                 className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
               >
-                {execState === 'running' ? (
+                {execState === 'running' || sessionState === 'booting' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Send className="h-3.5 w-3.5" />
                 )}
-                Execute Task
+                {sessionState === 'booting' ? 'Switching…' : 'Execute Task'}
               </button>
             </div>
           </form>
@@ -946,7 +1169,11 @@ export function PlaygroundPage() {
             <div className="mt-5 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">
               <Clock className="mx-auto h-5 w-5 text-slate-300" />
               <p className="mt-2">
-                Real <code className="font-mono">TraceBus</code> events appear here as the runtime compiles networks, calls tools, and delegates across agents.
+                Real <code className="font-mono">TraceBus</code> events for{' '}
+                <strong className="font-medium text-slate-700">
+                  {selectedPeer ? selectedPeer.name : 'AgentHub AI (Local)'}
+                </strong>{' '}
+                appear here independently per network.
               </p>
             </div>
           ) : (

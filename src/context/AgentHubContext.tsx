@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import type {
   ActivityActionCategory,
@@ -13,7 +13,8 @@ import type { RuntimeActionConfirmItem, RuntimeConsentInfo } from '../types/runt
 import { ActionConfirmModal } from '../components/ActionConfirmModal'
 import { ConsentModal } from '../components/ConsentModal'
 import { DEFAULT_RUNTIME_CONFIG, SAMPLE_DEMO_LOGS, SEED_REGISTERED_AGENTS } from '../data/seedData'
-import { DEFAULT_LLM_SETTINGS, storageService } from '../services/storageService'
+import { llmConfigStore, isByokReady } from '../services/llmConfigStore'
+import { storageService } from '../services/storageService'
 import { officialRuntimeService } from '../services/runtimeService'
 import type { AgentRuntimeService } from '../services/runtimeService'
 
@@ -41,6 +42,7 @@ interface AgentHubContextValue {
   agents: RegisteredAgent[]
   logs: ActivityLogEntry[]
   llmSettings: LlmSettings
+  byokReady: boolean
   runtimeConfig: RuntimeConfig
   runtimeService: AgentRuntimeService
   confirmedPeers: string[]
@@ -61,6 +63,7 @@ interface AgentHubContextValue {
   addLog: (entry: AddLogInput) => void
   clearLogs: () => void
   updateLlmSettings: (next: LlmSettings) => void
+  forgetLlmKey: () => void
   updateRuntimeConfig: (next: RuntimeConfig) => void
   clearAllData: () => void
 }
@@ -70,7 +73,13 @@ const AgentHubContext = createContext<AgentHubContextValue | null>(null)
 export function AgentHubProvider({ children }: { children: ReactNode }) {
   const [agents, setAgents] = useState<RegisteredAgent[]>(() => storageService.loadRegistry())
   const [logs, setLogs] = useState<ActivityLogEntry[]>(() => storageService.loadLogs())
-  const [llmSettings, setLlmSettings] = useState<LlmSettings>(() => storageService.loadLlmSettings())
+  // Subscribed directly to the module-level single source of truth store so
+  // Settings, Header, Playground, and Runtime never drift or drop in-memory keys.
+  const llmSettings = useSyncExternalStore(
+    llmConfigStore.subscribe,
+    llmConfigStore.getSnapshot,
+    llmConfigStore.getSnapshot,
+  )
   const [runtimeConfig, setRuntimeConfig] = useState<RuntimeConfig>(() => storageService.loadRuntimeConfig())
   const [confirmedPeers, setConfirmedPeers] = useState<string[]>([])
 
@@ -96,10 +105,6 @@ export function AgentHubProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     storageService.saveLogs(logs)
   }, [logs])
-
-  useEffect(() => {
-    storageService.saveLlmSettings(llmSettings)
-  }, [llmSettings])
 
   useEffect(() => {
     storageService.saveRuntimeConfig(runtimeConfig)
@@ -230,16 +235,16 @@ export function AgentHubProvider({ children }: { children: ReactNode }) {
 
   const updateLlmSettings = useCallback(
     (next: LlmSettings) => {
-      setLlmSettings(next)
+      const saved = llmConfigStore.update(next)
       addLog({
         agentName: 'Settings',
-        action: next.apiKey.trim()
-          ? `Updated LLM configuration (${next.providerId} / ${next.model || 'custom'})`
-          : `Updated LLM provider preset (${next.providerId}) — no key stored`,
+        action: isByokReady(saved)
+          ? `Updated LLM configuration (${saved.providerId} / ${saved.model || 'default'})`
+          : `Updated LLM provider preset (${saved.providerId}) — no key stored`,
         category: 'settings',
         status: 'success',
         durationMs: null,
-        details: next.saveKeyLocally
+        details: saved.saveKeyLocally
           ? 'Key persisted to origin-scoped localStorage per user opt-in.'
           : 'Key kept in session memory only (not written to localStorage).',
         isDemoData: false,
@@ -247,6 +252,19 @@ export function AgentHubProvider({ children }: { children: ReactNode }) {
     },
     [addLog],
   )
+
+  const forgetLlmKey = useCallback(() => {
+    llmConfigStore.forgetKey()
+    addLog({
+      agentName: 'Settings',
+      action: 'Cleared configured BYOK API key',
+      category: 'settings',
+      status: 'warning',
+      durationMs: null,
+      details: 'Removed key from application memory, localStorage, sessionStorage, and loopback cookie.',
+      isDemoData: false,
+    })
+  }, [addLog])
 
   const updateRuntimeConfig = useCallback(
     (next: RuntimeConfig) => {
@@ -266,12 +284,14 @@ export function AgentHubProvider({ children }: { children: ReactNode }) {
 
   const clearAllData = useCallback(() => {
     storageService.clearAllLocalData()
+    llmConfigStore.reset()
     setAgents(SEED_REGISTERED_AGENTS)
     setLogs(SAMPLE_DEMO_LOGS)
-    setLlmSettings(DEFAULT_LLM_SETTINGS)
     setRuntimeConfig(DEFAULT_RUNTIME_CONFIG)
     setConfirmedPeers([])
   }, [])
+
+  const byokReady = isByokReady(llmSettings)
 
   // Honest metrics: seed/unverified networks are NEVER counted as connected peers or live validations.
   const stats = useMemo(() => {
@@ -279,7 +299,7 @@ export function AgentHubProvider({ children }: { children: ReactNode }) {
     const seedAgentsCount = agents.filter((a) => a.isDemoData).length
     const validatedAgents = agents.filter((a) => a.validationStatus === 'validated' && !a.isDemoData).length
     const executedTasks = logs.filter((l) => !l.isDemoData && l.category === 'runtime' && l.status === 'success').length
-    const failedExecutions = logs.filter((l) => !l.isDemoData && (l.status === 'error')).length
+    const failedExecutions = logs.filter((l) => !l.isDemoData && l.status === 'error').length
     const connectedNetworks = confirmedPeers.length
     return {
       totalAgents,
@@ -295,6 +315,7 @@ export function AgentHubProvider({ children }: { children: ReactNode }) {
     agents,
     logs,
     llmSettings,
+    byokReady,
     runtimeConfig,
     runtimeService: officialRuntimeService,
     confirmedPeers,
@@ -308,6 +329,7 @@ export function AgentHubProvider({ children }: { children: ReactNode }) {
     addLog,
     clearLogs,
     updateLlmSettings,
+    forgetLlmKey,
     updateRuntimeConfig,
     clearAllData,
   }

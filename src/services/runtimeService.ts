@@ -1,3 +1,6 @@
+import { getLlmConfigSignature, isByokReady } from './llmConfigStore'
+import { buildSessionKey } from './sessionController'
+import type { ManagedSessionLike } from './sessionController'
 import type {
   AgentNetworkDocument,
   LlmSettings,
@@ -84,14 +87,19 @@ export function deriveOriginBase(networkOrManifestUrl: string): string {
   return `${parsed.origin}${parsed.pathname.slice(0, parsed.pathname.lastIndexOf('/'))}`.replace(/\/$/, '')
 }
 
-export interface AgentRuntimeSession {
+export interface AgentRuntimeSession extends ManagedSessionLike {
   readonly engine: RuntimeEngine
+  readonly targetId: string
   readonly originBase: string
   readonly networkName: string
   readonly frontMan: string
   readonly isExternalPeer: boolean
+  readonly configSignature: string
+  readonly sessionKey: string
+  readonly hasByokKey: boolean
   readonly actionsCatalog: RuntimeActionCatalogEntry[]
   readonly validationWarnings: string[]
+  isDisposed(): boolean
   runTurn(prompt: string): Promise<RuntimeExecutionResult>
   runDeterministicAction(
     actionName: string,
@@ -109,6 +117,7 @@ export interface AgentRuntimeSession {
  * Keys are passed strictly to the Engine's LLM router client and NEVER to peers.
  */
 export async function createRuntimeSession(params: {
+  targetId?: string
   originBase: string
   isExternalPeer: boolean
   llmSettings: LlmSettings
@@ -116,15 +125,20 @@ export async function createRuntimeSession(params: {
   hooks: RuntimeHooks
 }): Promise<AgentRuntimeSession> {
   const { originBase, isExternalPeer, llmSettings, hooks } = params
+  const targetId = params.targetId || originBase
   const runtime = await loadOfficialRuntime()
   const trace = new runtime.TraceBus()
 
+  let disposed = false
+
   const traceListener = (ev: CustomEvent<RuntimeTraceEvent>) => {
+    if (disposed) return
     hooks.onTraceEvent?.(ev.detail)
   }
   trace.addEventListener('event', traceListener)
 
-  const hasKey = Boolean(llmSettings.apiKey.trim())
+  const hasKey = isByokReady(llmSettings)
+  const configSignature = getLlmConfigSignature(llmSettings)
   const sandboxWorkerUrl = new URL('/runtime/sandbox-worker.js', window.location.origin).href
 
   const engine = new runtime.Engine({
@@ -146,23 +160,31 @@ export async function createRuntimeSession(params: {
   try {
     loaded = await engine.loadTop()
   } catch (err) {
+    disposed = true
     trace.removeEventListener('event', traceListener)
     throw err
   }
 
   const scope = { base: engine.top!.base, network: loaded.network.name }
   const actionsCatalog = engine.actions.catalog(scope)
-
-  let disposed = false
+  const sessionKey = buildSessionKey(targetId, engine.top!.base, configSignature)
 
   return {
     engine,
+    targetId,
     originBase: engine.top!.base,
     networkName: loaded.network.name,
     frontMan: loaded.network.findFrontMan(),
     isExternalPeer,
+    configSignature,
+    sessionKey,
+    hasByokKey: hasKey && Boolean(engine.byokKey && engine.byokKey !== 'demo'),
     actionsCatalog,
     validationWarnings: loaded.validation.warnings ?? [],
+
+    isDisposed() {
+      return disposed
+    },
 
     async runTurn(prompt: string): Promise<RuntimeExecutionResult> {
       const started = performance.now()
@@ -299,6 +321,7 @@ export interface AgentRuntimeService {
   readonly runtimeSource: string
   loadNetwork(agent: RegisteredAgent): Promise<{ ok: boolean; network?: AgentNetworkDocument; error?: string }>
   createSession(params: {
+    targetId?: string
     originBase: string
     isExternalPeer: boolean
     llmSettings: LlmSettings

@@ -17,7 +17,7 @@ import { StatusBadge } from '../components/StatusBadge'
 import { useAgentHub } from '../context/AgentHubContext'
 
 export function DashboardPage() {
-  const { stats, logs, llmSettings, confirmedPeers } = useAgentHub()
+  const { stats, logs, byokReady, confirmedPeers } = useAgentHub()
   const recentLogs = logs.slice(0, 6)
 
   return (
@@ -188,7 +188,7 @@ export function DashboardPage() {
             >
               <span className="flex items-center gap-2.5">
                 <Settings className="h-4 w-4 text-slate-600" />
-                {llmSettings.apiKey.trim() ? 'Manage BYOK Settings' : 'Configure Optional Otari Key'}
+                {byokReady ? 'Manage BYOK Settings' : 'Configure Optional Otari Key'}
               </span>
               <ArrowRight className="h-4 w-4 text-slate-400" />
             </Link>

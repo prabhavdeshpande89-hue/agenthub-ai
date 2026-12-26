@@ -88,10 +88,37 @@ export const storageService = {
     window.localStorage.setItem(KEYS.runtimeConfig, JSON.stringify(config))
   },
 
+  clearRuntimeByokKeys(): void {
+    if (typeof window === 'undefined') return
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.startsWith('nsweb-byok-')) {
+        window.localStorage.removeItem(key)
+      }
+    }
+    try {
+      for (const key of Object.keys(window.sessionStorage)) {
+        if (key.startsWith('nsweb-byok-')) {
+          window.sessionStorage.removeItem(key)
+        }
+      }
+    } catch {
+      // Ignore sessionStorage restrictions.
+    }
+    if (typeof document !== 'undefined') {
+      document.cookie = 'nsweb_byok_profiles_v1=; Path=/; Max-Age=0; SameSite=Lax'
+    }
+  },
+
   clearAllLocalData(): void {
     if (typeof window === 'undefined') return
     Object.values(KEYS).forEach((key) => {
       window.localStorage.removeItem(key)
     })
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.startsWith('nsdeploy-link-v1::')) {
+        window.localStorage.removeItem(key)
+      }
+    }
+    storageService.clearRuntimeByokKeys()
   },
 }

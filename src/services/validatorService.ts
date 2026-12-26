@@ -131,7 +131,16 @@ function validateManifestDoc(manifest: AgentManifest, findings: ValidationFindin
     const names = new Set<string>()
     let bad = false
     for (const entry of manifest.networks) {
-      if (!entry?.name || !entry?.front_man || !entry?.hocon) {
+      if (
+        !entry ||
+        typeof entry !== 'object' ||
+        typeof entry.name !== 'string' ||
+        !entry.name.trim() ||
+        typeof entry.front_man !== 'string' ||
+        !entry.front_man.trim() ||
+        typeof entry.hocon !== 'string' ||
+        !entry.hocon.trim()
+      ) {
         bad = true
         findings.push({
           code: 'M3',
@@ -194,6 +203,16 @@ function validateManifestDoc(manifest: AgentManifest, findings: ValidationFindin
       hint: 'Add llm_router with base_url and byok_router (e.g., https://api.otari.ai/api/v1).',
       scope: 'browser-deterministic',
     })
+  } else if (typeof router !== 'object' || Array.isArray(router)) {
+    findings.push({
+      code: 'M4',
+      id: 'manifest.router',
+      title: 'Default or BYOK LLM router',
+      spec: '§3.3, §4',
+      status: 'fail',
+      message: '"llm_router" must be a JSON object.',
+      scope: 'browser-deterministic',
+    })
   } else if (router.base_url?.startsWith('https://') || router.byok_router?.startsWith('https://') || router.base_url?.startsWith('/')) {
     findings.push({
       code: 'M4',
@@ -240,6 +259,16 @@ function validateManifestDoc(manifest: AgentManifest, findings: ValidationFindin
       hint: 'Set peer_policy: { mode: "closed", deny_origins: [] } and list explicit partner origins in allowed_peers.',
       scope: 'browser-deterministic',
     })
+  } else if (allowedPeers !== undefined && (!Array.isArray(allowedPeers) || allowedPeers.some((p) => typeof p !== 'string'))) {
+    findings.push({
+      code: 'M5',
+      id: 'manifest.peer_policy',
+      title: 'Peer policy declared',
+      spec: '§3.3',
+      status: 'fail',
+      message: '"allowed_peers" must be an array of origin strings.',
+      scope: 'browser-deterministic',
+    })
   } else {
     const wildcards = (allowedPeers ?? []).filter((p) => p.includes('*'))
     if (wildcards.length > 0) {
@@ -265,16 +294,38 @@ function validateManifestDoc(manifest: AgentManifest, findings: ValidationFindin
     }
   }
 
-  if (manifest.actions?.agentTools?.some((item) => typeof item !== 'string')) {
-    findings.push({
-      code: 'R1',
-      id: 'runtime.reference',
-      title: 'actions.agentTools format',
-      spec: 'reference',
-      status: 'warn',
-      message: 'The reference runtime only turns string entries in actions.agentTools into website_<name> tools.',
-      scope: 'browser-deterministic',
-    })
+  if (manifest.actions !== undefined) {
+    if (!manifest.actions || typeof manifest.actions !== 'object' || Array.isArray(manifest.actions)) {
+      findings.push({
+        code: 'R1',
+        id: 'runtime.reference',
+        title: 'actions block format',
+        spec: 'reference',
+        status: 'fail',
+        message: '"actions" must be a JSON object.',
+        scope: 'browser-deterministic',
+      })
+    } else if (manifest.actions.version !== undefined && manifest.actions.version !== 1) {
+      findings.push({
+        code: 'R1',
+        id: 'runtime.reference',
+        title: 'Unsupported actions protocol version',
+        spec: 'reference',
+        status: 'fail',
+        message: `Unsupported actions.version (${String(manifest.actions.version)}). The official runtime only supports version 1.`,
+        scope: 'browser-deterministic',
+      })
+    } else if (manifest.actions.agentTools?.some((item) => typeof item !== 'string')) {
+      findings.push({
+        code: 'R1',
+        id: 'runtime.reference',
+        title: 'actions.agentTools format',
+        spec: 'reference',
+        status: 'warn',
+        message: 'The reference runtime only turns string entries in actions.agentTools into website_<name> tools.',
+        scope: 'browser-deterministic',
+      })
+    }
   }
 }
 
@@ -463,6 +514,10 @@ function validateNetworkDoc(
   )
 
   for (const agent of agents) {
+    if (agent.tools !== undefined && !Array.isArray(agent.tools)) {
+      missingRefs.push(`${agent.name} -> "tools" must be an array`)
+      continue
+    }
     for (const ref of agent.tools ?? []) {
       if (isMcpRef(ref)) {
         groundedCount += 1
@@ -769,6 +824,6 @@ export function validateSpecificationText(
     parsedManifest,
     parsedNetwork,
     engineNote:
-      'Browser-side deterministic structural validation (MVP Profile 0.3). Official runtime kernel.js, hocon.js, and Chrome Stage 1 page checks are integrated in the next phase.',
+      'Browser-side deterministic structural validation (MVP Profile 0.3). Official runtime validation is live via public/site-actions.js; full CORS/redirect and Chrome P1–P6 checks require the official CLI.',
   }
 }

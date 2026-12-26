@@ -43,6 +43,10 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
     title: 'Agent Playground',
     subtitle: 'Inspect agent hand-offs, collaboration timelines, and task execution readiness.',
   },
+  '/agenthub': {
+    title: 'AgentHub AI Network',
+    subtitle: 'Live interactive endpoint for the published agenthub network (front_man: task_coordinator).',
+  },
   '/validator': {
     title: 'Specification Validator',
     subtitle: 'Audit manifests and network JSON files against MVP Profile 0.3 rules.',
@@ -64,13 +68,13 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
 export function AppLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const location = useLocation()
-  const { llmSettings } = useAgentHub()
+  const { llmSettings, byokReady } = useAgentHub()
   const pageMeta = PAGE_TITLES[location.pathname] ?? {
     title: 'AgentHub AI',
     subtitle: 'Open Agent Discovery & Collaboration Network',
   }
 
-  const hasKey = Boolean(llmSettings.apiKey.trim())
+  const hasKey = byokReady
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 lg:flex">
